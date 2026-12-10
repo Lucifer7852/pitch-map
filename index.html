@@ -383,9 +383,11 @@ function splitLine(ln){
   const n=ln.syl.length;
   if(n<=MAXSYL||!ln.tc||ln.tc.length!==n)return [ln];
   let bk=-1,best=-1;
-  for(let k=4;k<=n-4;k++){
+  const starts=new Set(lyricPhrases(ln.syl).map(ph=>ph[0]));
+  const anyStart=[...starts].some(k=>k>=3&&k<=n-3);
+  for(let k=3;k<=n-3;k++){
+    if(anyStart&&!starts.has(k))continue; // only break where a lyric phrase starts
     let sc=ln.tc[k]-ln.tc[k-1];
-    if(/^[A-Z]/.test(ln.syl[k]))sc+=0.35;
     if(/[,.?!;:]$/.test(ln.syl[k-1]))sc+=0.25;
     sc-=Math.abs(k-n/2)/n*0.2; // mild preference for balanced halves
     if(sc>best){best=sc;bk=k;}
