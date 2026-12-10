@@ -1,0 +1,508 @@
+/* Pitch Map features v2: media kept in the app, synced lyrics, even rows, sing-through, karaoke.
+   Loaded after the main inline script and shares its globals. */
+let srcDir=null,srcOK=false,srcFiles=[];
+
+/* ---------- media kept inside the app (IndexedDB) ---------- */
+async function kvDel(k){const db=await idb();return new Promise(r=>{const t=db.transaction("kv","readwrite");t.objectStore("kv").delete(k);t.oncomplete=r;t.onerror=r;});}
+const mediaUrl={}; // key -> object URL
+async function mediaGetUrl(key){
+  if(mediaUrl[key])return mediaUrl[key];
+  let b=null;try{b=await kvGet(key);}catch(e){}
+  if(!b)return null;
+  return mediaUrl[key]=URL.createObjectURL(b);
+}
+async function mediaPut(key,blob){delete mediaUrl[key];try{await kvSet(key,blob);}catch(e){console.warn("media save failed",e);}}
+async function decodeBlob(b){return await new OfflineAudioContext(2,1,44100).decodeAudioData(await b.arrayBuffer());}
+// original recording: this session's cache, then the app's own storage, then the save folder
+getAudio=async function(id,file){
+  if(audioCache[id])return audioCache[id];
+  try{const b=await kvGet("rec:"+id);if(b){audioCache[id]=await decodeBlob(b);return audioCache[id];}}catch(e){}
+  if(!dirOK||!file)return null;
+  try{const ad=await dir.getDirectoryHandle("recordings");const f=await (await ad.getFileHandle(file)).getFile();
+    audioCache[id]=await decodeBlob(f);return audioCache[id];}catch(e){return null;}
+};
+
+/* ---------- syllables ---------- */
+function syllabify(word){
+  const m=word.match(/^([^A-Za-z]*)([A-Za-z']+)(.*)$/);if(!m)return [word];
+  const pre=m[1],core=m[2],post=m[3],w=core.toLowerCase();
+  const isV=i=>i>=0&&i<w.length&&("aeiou".includes(w[i])||(w[i]==="y"&&i>0));
+  let g=[];for(let i=0;i<w.length;i++){if(isV(i)){let j=i;while(isV(j))j++;g.push([i,j]);i=j-1;}}
+  const silent=new Set();
+  const drop=k=>{silent.add(g[k][0]);g.splice(k,1);};
+  if(g.length>1){const k=g.length-1,a=g[k][0];
+    if(g[k][1]===w.length&&g[k][1]-a===1&&w[a]==="e"&&!(w[a-1]==="l"&&!isV(a-2)&&a>=2))drop(k);} // silent final e (not "-ble")
+  if(g.length>1&&/[^td]ed$/.test(w)){const k=g.length-1;if(g[k][0]===w.length-2&&g[k][1]-g[k][0]===1)drop(k);}
+  if(g.length>1&&/[^sxzhc]es$/.test(w)){const k=g.length-1;if(g[k][0]===w.length-2&&g[k][1]-g[k][0]===1)drop(k);}
+  for(let k=g.length-2;k>=1;k--){const a=g[k][0]; // silent e before a suffix: sure-ly, love-ly, care-ful
+    if(g[k][1]-a===1&&w[a]==="e"&&!isV(a-1)&&/^(ly|ful|less|ness|ment)$/.test(w.slice(a+1)))drop(k);}
+  if(g.length<=1)return [word];
+  const cuts=[];
+  for(let k=0;k<g.length-1;k++){const a=g[k][1],b=g[k+1][0];let c;
+    const se=[...silent].find(x=>x>=a&&x<b);
+    if(se!==undefined)c=se+1;
+    else if(b-a<=1)c=a;
+    else if(b-a===2&&w[a]===w[a+1]&&/^(ing|er|est|y)/.test(w.slice(b)))c=b; // fall-ing
+    else if(/^(th|sh|ch|ph|wh|ck)/.test(w.slice(a,b))&&b-a===2)c=a;
+    else c=a+1;
+    cuts.push(c);}
+  const parts=[];let p=0;for(const c of cuts){parts.push(core.slice(p,c));p=c;}parts.push(core.slice(p));
+  parts[0]=pre+parts[0];parts[parts.length-1]+=post;
+  return parts.filter(Boolean);
+}
+function sylsOfLine(text){const out=[];text.trim().split(/\s+/).filter(Boolean).forEach(w=>{
+  if(w.includes("-"))w.split("-").filter(Boolean).forEach(x=>out.push(x));else syllabify(w).forEach(x=>out.push(x));});return out;}
+
+/* ---------- time-synced lyrics (lrclib.net) ---------- */
+function parseLRC(txt){
+  const out=[];(txt||"").split(/\n/).forEach(l=>{const m=l.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
+    if(m&&m[3].trim()&&!/^[♪\s()]*$/.test(m[3]))out.push({t:+m[1]*60+ +m[2],text:m[3].replace(/\([^)]*\)/g,"").trim()});});
+  return out.filter(x=>x.text);
+}
+async function findSynced(title,artist,dur){
+  const q=new URLSearchParams({track_name:title});if(artist)q.set("artist_name",artist);
+  const r=await fetch("https://lrclib.net/api/search?"+q);if(!r.ok)throw new Error("Lyrics search failed ("+r.status+")");
+  const list=(await r.json()).filter(x=>x.syncedLyrics||x.plainLyrics);
+  if(!list.length)return null;
+  const sc=x=>(x.syncedLyrics?0:1000)+(dur?Math.abs(x.duration-dur):0);
+  list.sort((a,b)=>sc(a)-sc(b));
+  const best=list[0];
+  return {name:best.trackName,artist:best.artistName,duration:best.duration,synced:!!best.syncedLyrics,
+    lines:best.syncedLyrics?parseLRC(best.syncedLyrics):null,plain:best.plainLyrics||""};
+}
+
+/* ---------- lines <-> one flat song, and even rows ---------- */
+function flattenSong(sg){
+  const F={syl:[],p:[],tc:[],ts:[],te:[],trace:[],beats:[],marks:[],notes:[],corr:[],pron:{},rowStarts:[],timed:true};
+  sg.lines.forEach(ln=>{const o=F.syl.length,n=ln.syl.length;F.rowStarts.push(o);
+    const timed=ln.tc&&ln.tc.length===n;if(!timed)F.timed=false;
+    for(let i=0;i<n;i++){F.syl.push(ln.syl[i]);F.p.push(ln.p[i]);
+      if(timed){F.tc.push(ln.tc[i]);
+        F.ts.push(ln.ts?ln.ts[i]:(i===0?ln.t0:(ln.tc[i-1]+ln.tc[i])/2));
+        F.te.push(ln.te?ln.te[i]:(i===n-1?ln.t1:(ln.tc[i]+ln.tc[i+1])/2));}}
+    (ln.trace||[]).forEach(x=>F.trace.push(x));
+    (ln.beats||[]).forEach(b=>F.beats.push(b+o));
+    (ln.marks||[]).forEach(m=>F.marks.push({...m,a:m.a+o,b:m.b+o}));
+    (ln.notes||[]).forEach(x=>F.notes.push({...x,i:x.i+o}));
+    (ln.corr||[]).forEach(x=>F.corr.push({...x,i:x.i+o}));
+    for(const k in (ln.pron||{}))F.pron[+k+o]=ln.pron[k];});
+  const seen=new Set();F.trace=F.trace.filter(x=>!seen.has(x[0])&&seen.add(x[0])).sort((a,b)=>a[0]-b[0]);
+  return F;
+}
+function sliceFlat(F,a,b){
+  const inR=i=>i>=a&&i<b,pron={};for(const k in F.pron)if(inR(+k))pron[+k-a]=F.pron[k];
+  const ln={syl:F.syl.slice(a,b),p:F.p.slice(a,b),
+    beats:F.beats.filter(inR).map(i=>i-a),
+    marks:F.marks.filter(m=>m.b>=a&&m.a<b).map(m=>({...m,a:Math.max(m.a,a)-a,b:Math.min(m.b,b-1)-a})),
+    notes:F.notes.filter(x=>inR(x.i)).map(x=>({...x,i:x.i-a})),
+    corr:F.corr.filter(x=>inR(x.i)).map(x=>({...x,i:x.i-a})),pron};
+  if(F.timed){ln.tc=F.tc.slice(a,b);ln.ts=F.ts.slice(a,b);ln.te=F.te.slice(a,b);ln.t0=F.ts[a];ln.t1=F.te[b-1];
+    ln.trace=F.trace.filter(([t])=>t>=ln.t0-0.15&&t<=ln.t1+0.15);}
+  return ln;
+}
+// Rows of even density: about `target` syllables each, breaking only where a phrase starts.
+function packRows(F,bounds,target=10,max=13){
+  const n=F.syl.length,B=[...new Set([0,...bounds.filter(x=>x>0&&x<n),n])].sort((x,y)=>x-y);
+  let chunks=[];for(let i=0;i<B.length-1;i++)chunks.push([B[i],B[i+1]]);
+  const splitBig=([a,b])=>{if(b-a<=max)return [[a,b]];let bk=-1,best=-1e9;
+    for(let k=a+3;k<=b-3;k++){let sc=F.timed?(F.ts[k]-F.te[k-1])*3+(F.tc[k]-F.tc[k-1]):0;sc-=Math.abs(k-(a+b)/2)/(b-a)*0.6;if(sc>best){best=sc;bk=k;}}
+    if(bk<0)bk=Math.floor((a+b)/2);return [...splitBig([a,bk]),...splitBig([bk,b])];};
+  chunks=chunks.flatMap(splitBig);
+  const rows=[];let cur=null;
+  for(const c of chunks){
+    const longRest=cur&&F.timed&&F.ts[c[0]]-F.te[cur[1]-1]>8;
+    if(cur&&!longRest&&c[1]-cur[0]<=max&&cur[1]-cur[0]<target-2)cur[1]=c[1];else{if(cur)rows.push(cur);cur=[...c];}}
+  if(cur)rows.push(cur);
+  for(let i=rows.length-1;i>0;i--){ // no tiny rows
+    const len=rows[i][1]-rows[i][0],pl=rows[i-1][1]-rows[i-1][0];
+    const rest=F.timed?F.ts[rows[i][0]]-F.te[rows[i-1][1]-1]:0;
+    if(len<4&&len+pl<=max+2&&rest<8){rows[i-1][1]=rows[i][1];rows.splice(i,1);}}
+  return rows.map(([a,b])=>sliceFlat(F,a,b));
+}
+function repackSong(sg,extraBounds){
+  const F=flattenSong(sg);
+  const bounds=[...(extraBounds||F.rowStarts),...lyricPhrases(F.syl).map(ph=>ph[0])];
+  sg.lines=packRows(F,bounds);sg.v2=true;
+}
+
+/* ---------- note finding with synced lyrics ---------- */
+function lrcOffset(sm,hop,lrc){ // how far the recording is shifted against the synced lyrics
+  const v=t=>{const i=Math.round(t/hop);return i>=0&&i<sm.length&&sm[i]!=null?1:0;};
+  let best=0,bs=-1e9;
+  for(let d=-4;d<=4.001;d+=0.05){let s=0;
+    for(const L of lrc){for(let t=0.05;t<=1.2;t+=0.05)s+=v(L.t+d+t);for(let t=0.05;t<=0.5;t+=0.05)s-=1.5*v(L.t+d-t);}
+    s-=Math.abs(d)*2;if(s>bs){bs=s;best=d;}}
+  return +best.toFixed(2);
+}
+function analyseSynced(sm,hop,lrc,durSec){
+  let segs=fixSegments(segment(sm,hop));
+  if(!segs.length)throw new Error("No sung notes found. Try a clearer recording.");
+  const d=lrcOffset(sm,hop,lrc),found=segs.length;
+  const F={syl:[],p:[],tc:[],ts:[],te:[],trace:[],beats:[],marks:[],notes:[],corr:[],pron:{},timed:true},bounds=[];
+  const pitches=[];
+  lrc.forEach((L,i)=>{
+    const syl=sylsOfLine(L.text);if(!syl.length)return;
+    const w0=L.t+d-0.3,w1=(i+1<lrc.length?lrc[i+1].t+d:Math.min(L.t+d+15,durSec||1e9))-0.3;
+    let inW=segs.filter(g=>{const c=(g.t0+g.t1)/2;return c>=w0&&c<w1;});
+    // drop stragglers long after the phrase has ended (backing vocals, leftover instruments)
+    while(inW.length>syl.length&&inW.length>1&&inW[inW.length-1].t0-inW[inW.length-2].t1>2.5)inW.pop();
+    let fit;
+    if(inW.length)fit=fitTo(inW,syl.length);
+    else{const span=Math.min(w1-w0-0.3,syl.length*0.6),prev=pitches.length?pitches[pitches.length-1]:null;
+      fit=syl.map((_,k)=>({t0:w0+0.3+span*k/syl.length,t1:w0+0.3+span*(k+1)/syl.length,pitch:prev,guess:true}));}
+    bounds.push(F.syl.length);
+    lyricPhrases(syl).forEach(ph=>bounds.push(F.syl.length+ph[0]));
+    fit.forEach((g,k)=>{F.syl.push(syl[k]);pitches.push(g.pitch);F.ts.push(+g.t0.toFixed(3));F.te.push(+g.t1.toFixed(3));F.tc.push(+((g.t0+g.t1)/2).toFixed(3));});
+  });
+  const known=pitches.filter(x=>x!=null);
+  const base=Math.round(median(known))-5;
+  F.p=pitches.map(x=>x==null?5:Math.round(x)-base);
+  for(let f=0;f<sm.length;f++)if(sm[f]!=null)F.trace.push([+(f*hop).toFixed(3),+(sm[f]-base).toFixed(2)]);
+  return {lines:packRows(F,bounds),base,found,N:F.syl.length,offset:d};
+}
+// Re-align a song that is already imported, from its stored pitch curve
+function trackOf(sg){
+  const pts=new Map();sg.lines.forEach(l=>(l.trace||[]).forEach(([t,m])=>{if(m!=null)pts.set(t,m+sg.baseMidi);}));
+  const ts=[...pts.keys()].sort((a,b)=>a-b);if(ts.length<10)return null;
+  let hop=sg.hopSec;if(!hop){const dd=[];for(let i=1;i<Math.min(ts.length,400);i++)dd.push(ts[i]-ts[i-1]);hop=median(dd);}
+  const n=Math.round(ts[ts.length-1]/hop)+2,raw=new Array(n).fill(null);
+  ts.forEach(t=>{const i=Math.round(t/hop);if(i<n)raw[i]=pts.get(t);});
+  return {raw,hop};
+}
+async function vocalTrack(sg){ // best source: the stored vocals; else the stored curve
+  try{const v=await kvGet("voc:"+sg.id);
+    if(v&&v.pcm){const x=new Float32Array(v.pcm.length);for(let i=0;i<x.length;i++)x[i]=v.pcm[i]/32768;
+      const {midi,hopSec}=await detectPitch(x,v.sr,()=>{});return {raw:smooth(midi),hop:hopSec,full:true};}}catch(e){}
+  const t=trackOf(sg);return t?{raw:t.raw,hop:t.hop,full:false}:null;
+}
+async function realign(sg,lrc){
+  const tr=await vocalTrack(sg);if(!tr)throw new Error("This song has no stored pitch curve.");
+  const r=analyseSynced(tr.raw,tr.hop,lrc,sg.dur);
+  sg.lines=r.lines;sg.baseMidi=r.base;sg.hopSec=tr.hop;sg.v2=true;sg.lrc=lrc;sg.lrcOffset=r.offset;
+  sg.lyrics=lrc.map(l=>l.text).join("\n");
+  sg.meta="Lined up with time-synced lyrics · drag wrong dots with “Fix dot”";
+  return r;
+}
+
+/* ---------- import (replaces the first version) ---------- */
+let lrcState=null; // {text, lines} fetched for the lyrics box
+(function upgradeImportDialog(){
+  const t=document.getElementById("imTitle");
+  const a=document.createElement("input");a.type="text";a.id="imArtist";a.placeholder="Artist (helps find the lyrics), e.g. Elvis Presley";a.style.marginTop="6px";
+  t.insertAdjacentElement("afterend",a);
+  const ta=document.getElementById("imLyrics");
+  ta.placeholder="Leave empty and the app looks up the lyrics for you. Or paste them here (one sung line per row).";
+  const lab=ta.previousElementSibling&&ta.previousElementSibling.previousElementSibling;
+  if(lab&&lab.tagName==="LABEL")lab.textContent="Lyrics";
+  const b=document.createElement("button");b.className="btn";b.id="imFind";b.textContent="Find lyrics automatically";b.style.cssText="margin-bottom:6px;margin-right:8px";
+  document.getElementById("imReuse").insertAdjacentElement("beforebegin",b);
+  b.onclick=async()=>{const st=document.getElementById("status");
+    if(!t.value.trim()){st.textContent="Type the song title first.";return;}
+    st.textContent="Looking up lyrics…";
+    try{const r=await findSynced(t.value.trim(),a.value.trim(),pendingFile&&pendingFile._dur);
+      if(!r){st.textContent="No lyrics found. Check the title and artist, or paste the lyrics.";return;}
+      if(r.synced){ta.value=r.lines.map(l=>l.text).join("\n");lrcState={text:ta.value.trim(),lines:r.lines};st.textContent="Found time-synced lyrics for “"+r.name+"” by "+r.artist+".";}
+      else{ta.value=r.plain;lrcState=null;st.textContent="Found lyrics (without timings) for “"+r.name+"”.";}
+    }catch(e){st.textContent="⚠ "+e.message;}};
+})();
+async function runImportV2(){
+  const status=document.getElementById("status"),prog=document.getElementById("prog"),ta=document.getElementById("imLyrics");
+  const setP=p=>prog.firstChild.style.width=(p*100)+"%";
+  const pick=document.getElementById("imSrc");
+  if(pick&&pick.value&&srcDir){try{pendingFile=await (await srcDir.getFileHandle(pick.value)).getFile();}catch(e){status.textContent="⚠ Couldn't open that file from your songs folder.";return;}}
+  if(!pendingFile){status.textContent="Choose a recording first.";return;}
+  const title=document.getElementById("imTitle").value.trim()||pendingFile.name.replace(/\.[^.]+$/,""),artist=document.getElementById("imArtist").value.trim();
+  const go=document.getElementById("imGo");go.disabled=true;prog.style.display="block";
+  try{
+    status.textContent="Reading audio…";
+    const raw=await pendingFile.arrayBuffer();
+    const buf=await new OfflineAudioContext(2,1,44100).decodeAudioData(raw.slice(0));
+    let lrc=null,lyr=ta.value.trim();
+    if(lrcState&&lrcState.text===lyr)lrc=lrcState.lines;
+    else if(!lyr){status.textContent="Looking up lyrics…";
+      let r=null;try{r=await findSynced(title,artist,buf.duration);}catch(e){}
+      if(r&&r.synced){lrc=r.lines;lyr=r.lines.map(l=>l.text).join("\n");ta.value=lyr;}
+      else if(r&&r.plain){lyr=r.plain;ta.value=lyr;}
+      else throw new Error("Couldn't find the lyrics automatically. Paste them in the box and try again.");}
+    let det=buf;
+    if(document.getElementById("imSep").checked){
+      const {separateVocals}=await import("./separate.js?v=4");
+      const voc=await separateVocals(buf,t=>status.textContent=t,setP);
+      det=new AudioBuffer({length:voc.length,sampleRate:44100,numberOfChannels:1});det.copyToChannel(voc,0);}
+    status.textContent="Finding the notes…";
+    const {x,sr}=toMono(det);
+    const {midi,hopSec}=await detectPitch(x,sr,setP);
+    const sm=smooth(midi);
+    const id="s"+Date.now();let s;
+    if(lrc){const r=analyseSynced(sm,hopSec,lrc,buf.duration);
+      s={id,title,artist,meta:"Lined up with time-synced lyrics · drag wrong dots with “Fix dot”",baseMidi:r.base,lines:r.lines,hopSec,lrc,lrcOffset:r.offset,v2:true};}
+    else{const r=analyse(sm,hopSec,parseLyrics(lyr).length?[parseLyrics(lyr).flat()]:[]);
+      s={id,title,artist,meta:`Auto-detected from your recording (${r.found} notes found for ${r.N} syllables) · drag wrong dots with “Fix dot”`,baseMidi:r.base,lines:r.lines,hopSec};
+      repackSong(s,parseLyrics(lyr).reduce((acc,l)=>{acc.push((acc.length?acc[acc.length-1]:0)+l.length);return acc;},[0]));}
+    s.lyrics=lyr;s.dur=buf.duration;
+    if(songs.some(q=>q.title===s.title))s.title+=" (new)";
+    const pcm=new Int16Array(x.length);for(let i=0;i<x.length;i++)pcm[i]=Math.max(-32768,Math.min(32767,Math.round(x[i]*32768)));
+    await mediaPut("voc:"+id,{sr,pcm});await mediaPut("rec:"+id,new Blob([raw],{type:pendingFile.type||"audio/mp4"}));
+    audioCache[id]=buf;
+    s.audioFile=id+"-"+pendingFile.name.replace(/[^\w.\-]+/g,"_");pendingAudio[s.audioFile]=raw;
+    songs.push(s);song=s;save();render();
+    modal.style.display="none";status.textContent="";prog.style.display="none";lrcState=null;pendingFile=null;
+    drop.textContent="Drop an audio file here, or click to choose (mp3, m4a, mp4, wav)";drop.classList.remove("has");
+    window.__lastImport={ok:true,id:s.id};
+  }catch(err){console.error(err);status.textContent="⚠ "+(err.message||err);window.__lastImport={ok:false,err:String(err.message||err)};}
+  go.disabled=false;
+}
+document.getElementById("imGo").onclick=runImportV2;
+
+/* ---------- sing straight through, with optional backing ---------- */
+const S={running:false,stop:false,msg:"",rowScores:{}};
+let micEC=null;
+async function getMicFor(headphones){ // echo cancelling on when the backing plays through speakers
+  const ec=!headphones;
+  if(mic&&micEC===ec)return mic;
+  const a=ctx();await a.resume();
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:ec,noiseSuppression:false,autoGainControl:false}});
+  const src=a.createMediaStreamSource(stream),an=a.createAnalyser();an.fftSize=4096;src.connect(an);
+  mic={an,buf:new Float32Array(an.fftSize),sr:a.sampleRate};micEC=ec;return mic;
+}
+function timeline(sg){ // per row: note start times, centres and end. Songs without timings get an even pulse.
+  let cur=0;
+  return sg.lines.map(ln=>{const n=ln.syl.length;
+    if(ln.tc&&ln.tc.length===n){
+      const st=ln.ts||ln.tc.map((c,i)=>i===0?ln.t0:(ln.tc[i-1]+c)/2);
+      return {st,c:ln.tc,end:ln.t1,t0:st[0]};}
+    const st=[],c=[];for(let i=0;i<n;i++){st.push(cur+i*0.55);c.push(cur+i*0.55+0.275);}
+    const r={st,c,end:cur+n*0.55,t0:cur};cur=r.end+1.2;return r;});
+}
+function rowX(c,g,t){
+  const n=c.length;if(n===1)return g.xOf(0)+(t-c[0])*60;
+  if(t<=c[0])return g.xOf(0)-(c[0]-t)/Math.max(0.15,c[1]-c[0])*g.step;
+  for(let i=1;i<n;i++)if(t<=c[i])return g.xOf(i-1)+(t-c[i-1])/Math.max(0.05,c[i]-c[i-1])*g.step;
+  return g.xOf(n-1)+(t-c[n-1])/Math.max(0.15,c[n-1]-c[n-2])*g.step;
+}
+async function backingFor(sg,mode){
+  if(mode==="kar"&&sg.kar){const u=await mediaGetUrl("kar:"+sg.id);if(u)return {url:u,off:sg.kar.offset||0};}
+  if(mode==="orig"||mode==="kar"){let u=audioUrl[sg.id]||await mediaGetUrl("rec:"+sg.id);
+    if(!u&&sg.audioFile&&dirOK){try{const ad=await dir.getDirectoryHandle("recordings");u=URL.createObjectURL(await (await ad.getFileHandle(sg.audioFile)).getFile());audioUrl[sg.id]=u;}catch(e){}}
+    if(u&&mode==="orig")return {url:u,off:0};}
+  return null;
+}
+async function singSong(startRow){
+  if(S.running){S.stop=true;return;}
+  if(P.running)return;
+  const sg=song,T=timeline(sg);startRow=Math.max(0,Math.min(startRow||0,T.length-1));
+  const hp=document.getElementById("sbHead").checked;
+  try{await getMicFor(hp);}catch(e){S.msg="Chrome needs microphone access. Click the mic icon in the address bar to allow it.";renderSingBar(true);return;}
+  const speed=+document.getElementById("sbSpeed").value,mode=document.getElementById("sbBack").value;
+  const bk=await backingFor(sg,mode);
+  S.running=true;S.stop=false;S.rowScores={};S.msg="Get ready…";renderSingBar(true);
+  const startT=Math.max(bk?-bk.off:0,T[startRow].t0-3);
+  let au=null,now;
+  if(bk){au=new Audio(bk.url);au.preservesPitch=true;au.playbackRate=speed;au.volume=+document.getElementById("sbVol").value;
+    S.au=au;au.currentTime=Math.max(0,startT+bk.off);
+    try{await au.play();}catch(e){au=null;}}
+  if(au)now=()=>au.currentTime-bk.off;
+  else{const p0=performance.now();now=()=>startT+(performance.now()-p0)/1000*speed;}
+  const anyOct=document.getElementById("octFree").checked;
+  let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
+  document.querySelectorAll(".singlayer").forEach(e=>e.remove());
+  const finishRow=()=>{if(r>=0&&stat&&stat.f>10){S.rowScores[r]=Math.round(100*stat.on/Math.max(stat.v,stat.f*0.5));}
+    if(head){head.remove();head=null;}if(label){label.remove();label=null;}};
+  while(!S.stop){
+    const t=now();
+    if(t>T[T.length-1].end+0.6||(au&&au.ended))break;
+    if(S.nudged){S.nudged=false;if(au&&sg.kar){bk.off=sg.kar.offset;}}
+    let nr=r<0?startRow:r;while(nr+1<T.length&&t>=T[nr+1].t0-Math.min(1.2,Math.max(0.3,(T[nr+1].t0-T[nr].end)/2)))nr++;
+    if(nr!==r){finishRow();r=nr;const g=geo[r];stat={on:0,v:0,f:0};prev=null;
+      if(g){layer=el("g",{class:"singlayer"},g.svg);
+        head=el("line",{y1:LYR-14,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:.55},layer);
+        label=el("text",{x:g.xOf(0)-g.step/2,y:LYR-24,"font-size":13,"font-weight":700,fill:"var(--dot)"},layer);
+        g.svg.parentElement.scrollIntoView({behavior:"smooth",block:"center"});}
+      S.msg="Line "+(r+1)+" of "+T.length;renderSingBar();}
+    const g=geo[r],ln=sg.lines[r],R=T[r];
+    if(g&&head){
+      const x=Math.max(LEFT-10,Math.min(W-RIGHT,rowX(R.c,g,t)));
+      head.setAttribute("x1",x);head.setAttribute("x2",x);
+      const lead=R.t0-t;label.textContent=lead>0.2?(lead>3.2?"":"Sing in "+Math.ceil(lead/ (1))+"…"):"";
+      if(t>=R.st[0]-0.05&&t<=R.end+0.15){
+        let i=0;while(i+1<R.st.length&&t>=R.st[i+1])i++;
+        stat.f++;all.f++;
+        const m=livePitch(),target=sg.baseMidi+shown(ln,i);
+        if(m!=null){let diff=m-target;if(anyOct)diff=((diff%12)+18)%12-6;
+          const ok=Math.abs(diff)<=0.6;stat.v++;all.v++;if(ok){stat.on++;all.on++;}
+          const y=g.yOf(shown(ln,i)+Math.max(-9,Math.min(9,diff)));
+          if(prev&&Math.abs(x-prev.x)<14)el("line",{x1:prev.x,y1:prev.y,x2:x,y2:y,stroke:ok?"#16a34a":"#e5484d","stroke-width":4,"stroke-linecap":"round",opacity:.9},layer);
+          prev={x,y};}else prev=null;
+      }else prev=null;
+    }
+    await new Promise(q=>requestAnimationFrame(q));
+  }
+  finishRow();if(au){au.pause();}S.au=null;
+  const total=all.f>10?Math.round(100*all.on/Math.max(all.v,all.f*0.5)):null;
+  S.msg=total==null?"Stopped":(S.stop?"Stopped. ":"Done! ")+total+"% on pitch";
+  S.running=false;S.stop=false;renderSingBar();
+}
+singLine=function(li){singSong(li);};
+
+/* ---------- karaoke track ---------- */
+function onsetEnv(buf,maxSec){ // 100 values per second: how suddenly the sound gets louder
+  const sr=buf.sampleRate,h=Math.round(sr/100),n=Math.floor(Math.min(buf.length,(maxSec||1e9)*sr)/h),nc=buf.numberOfChannels;
+  const ch=[];for(let c=0;c<nc;c++)ch.push(buf.getChannelData(c));
+  const e=new Float32Array(n);
+  for(let i=0;i<n;i++){let s=0;const o=i*h;for(let k=0;k<h;k+=2){let v=0;for(let c=0;c<nc;c++)v+=ch[c][o+k];s+=v*v;}e[i]=Math.log(1e-7+s);}
+  const o=new Float32Array(n);let mean=0;for(let i=1;i<n;i++){o[i]=Math.max(0,e[i]-e[i-1]);mean+=o[i];}mean/=n;
+  for(let i=0;i<n;i++)o[i]-=mean;return o;
+}
+function bestLag(a,b,maxLag){ // b ≈ a shifted later by the returned number of frames
+  const vals=new Float32Array(2*maxLag+1);let best=0,bv=-1e18;
+  for(let L=-maxLag;L<=maxLag;L++){let s=0;const i0=Math.max(0,-L),i1=Math.min(a.length,b.length-L);
+    for(let i=i0;i<i1;i++)s+=a[i]*b[i+L];s/=Math.max(1,i1-i0);vals[L+maxLag]=s;if(s>bv){bv=s;best=L;}}
+  let m=0,sd=0;for(const v of vals)m+=v;m/=vals.length;for(const v of vals)sd+=(v-m)*(v-m);sd=Math.sqrt(sd/vals.length)||1;
+  return {lag:best,z:(bv-m)/sd};
+}
+async function addKaraoke(file){
+  const sg=song,info=document.getElementById("actMsg");
+  info.textContent="Reading the karaoke track…";
+  const kb=await decodeBlob(file);
+  await mediaPut("kar:"+sg.id,file);
+  sg.kar={name:file.name,offset:0,auto:false,dur:kb.duration};
+  const ob=await getAudio(sg.id,sg.audioFile);
+  if(ob){info.textContent="Lining the karaoke track up with the song…";await new Promise(r=>setTimeout(r,30));
+    const A=onsetEnv(ob,150),B=onsetEnv(kb,170),{lag,z}=bestLag(A,B,2000);
+    sg.kar.offset=+(lag/100).toFixed(2);sg.kar.auto=z>=6;sg.kar.z=+z.toFixed(1);}
+  if(sg.audioFile||dirOK){sg.kar.file=sg.id+"-karaoke-"+file.name.replace(/[^\w.\-]+/g,"_");pendingAudio[sg.kar.file]=await file.arrayBuffer();}
+  save();render();
+  document.getElementById("sbBack").value="kar";
+}
+function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).toFixed(2);song.kar.auto=true;S.nudged=true;
+  if(S.au&&S.running){S.au.currentTime=Math.max(0,S.au.currentTime+d);}save();renderActions();renderSingBar();}
+
+/* ---------- extra controls ---------- */
+(function ui(){
+  const css=document.createElement("style");css.textContent=`
+  .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:2px 0 14px}
+  .actions .btn{padding:6px 11px}.actions .msg{color:var(--muted);font-size:12px}
+  #singbar{position:fixed;left:236px;right:16px;bottom:14px;z-index:16;background:#fff;border-radius:14px;box-shadow:0 10px 40px #0003;padding:12px 44px 12px 16px;display:none;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px}
+  #singbar select{font:inherit;border:1px solid var(--line);border-radius:6px;padding:3px}
+  #singbar .sm{font-weight:700;color:var(--dot);font-size:14px}
+  #singbar .nud button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:2px 7px;cursor:pointer;font:inherit}`;
+  document.head.appendChild(css);
+  const act=document.createElement("div");act.className="actions";act.id="actions";
+  document.getElementById("legend").insertAdjacentElement("beforebegin",act);
+  const kin=document.createElement("input");kin.type="file";kin.accept="audio/*,video/mp4";kin.id="karIn";kin.style.display="none";document.body.appendChild(kin);
+  kin.onchange=async()=>{if(kin.files[0]){try{await addKaraoke(kin.files[0]);}catch(e){document.getElementById("actMsg").textContent="⚠ Couldn't read that file: "+e.message;}kin.value="";}};
+  const bar=document.createElement("div");bar.id="singbar";bar.innerHTML=`
+    <button class="btn primary" id="sbGo">■ Stop</button>
+    <span class="sm" id="sbMsg"></span>
+    <label>Backing <select id="sbBack"><option value="kar">Karaoke track</option><option value="orig">Original song</option><option value="none">None</option></select></label>
+    <label>Volume <input type="range" id="sbVol" min="0" max="1" step="0.05" value="0.7" style="width:80px;vertical-align:middle"></label>
+    <label>Speed <select id="sbSpeed"><option value="1">100%</option><option value="0.9">90%</option><option value="0.8">80%</option><option value="0.7">70%</option></select></label>
+    <label title="With headphones the mic hears only you, which gives the most accurate check"><input type="checkbox" id="sbHead"> I'm wearing headphones</label>
+    <span class="nud" id="sbNud"></span>
+    <span id="sbRows"></span>
+    <button class="bx" id="sbClose" title="Close">✕</button>`;
+  document.body.appendChild(bar);
+  document.getElementById("sbGo").onclick=()=>{if(S.running)S.stop=true;else singSong(S.lastRow||0);};
+  document.getElementById("sbClose").onclick=()=>{S.stop=true;bar.style.display="none";};
+  document.getElementById("sbVol").oninput=e=>{if(S.au)S.au.volume=+e.target.value;};
+})();
+function renderSingBar(show){
+  const bar=document.getElementById("singbar");if(show)bar.style.display="flex";
+  if(bar.style.display==="none")return;
+  document.getElementById("bar").style.display="none";
+  document.getElementById("sbGo").textContent=S.running?"■ Stop":"▶ Sing again";
+  document.getElementById("sbMsg").textContent=S.msg||"";
+  const nud=document.getElementById("sbNud");nud.innerHTML="";
+  if(song.kar&&document.getElementById("sbBack").value==="kar"){
+    const mk=(t,d,tip)=>{const b=document.createElement("button");b.textContent=t;b.title=tip;b.onclick=()=>nudgeKar(d);nud.appendChild(b);};
+    nud.append("Karaoke timing ");mk("◀ earlier",-0.05,"Karaoke plays 0.05 s earlier");nud.append(" ");mk("later ▶",0.05,"Karaoke plays 0.05 s later");}
+  const rows=document.getElementById("sbRows");rows.innerHTML="";
+  Object.entries(S.rowScores).forEach(([k,v])=>{const sp=document.createElement("span");sp.className="att "+(v>=80?"good":"");sp.textContent="Line "+(+k+1)+": "+v+"%";rows.appendChild(sp);});
+}
+function renderActions(){
+  const act=document.getElementById("actions");if(!act)return;act.innerHTML="";
+  const btn=(t,fn,primary)=>{const b=document.createElement("button");b.className="btn"+(primary?" primary":"");b.textContent=t;b.onclick=fn;act.appendChild(b);return b;};
+  btn("🎤 Sing the whole song",()=>{S.lastRow=0;singSong(0);},true);
+  btn(song.kar?"🎵 Replace karaoke track…":"🎵 Add karaoke track…",()=>document.getElementById("karIn").click());
+  if(typeof srcOK!=="undefined"&&srcOK&&srcFiles.length){const sel=document.createElement("select");sel.style.cssText="font:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 8px;max-width:260px";
+    const o0=document.createElement("option");o0.value="";o0.textContent="…or karaoke from your songs folder";sel.appendChild(o0);
+    srcFiles.forEach(f=>{const o=document.createElement("option");o.value=f;o.textContent=f;sel.appendChild(o);});
+    sel.onchange=async()=>{if(!sel.value)return;try{const k=await (await srcDir.getFileHandle(sel.value)).getFile();await addKaraoke(k);}catch(e){document.getElementById("actMsg").textContent="⚠ "+e.message;}};
+    act.appendChild(sel);}
+  const m=document.createElement("span");m.className="msg";m.id="actMsg";
+  if(song.kar)m.textContent="Karaoke: "+song.kar.name+(song.kar.auto?" · lined up automatically ("+(song.kar.offset>=0?"+":"")+song.kar.offset+" s)":" · not lined up yet: use the timing buttons while singing");
+  act.appendChild(m);
+  document.querySelectorAll("#lines .lplay").forEach((pb,li)=>{const b=[...pb.querySelectorAll("button")].find(x=>x.textContent.includes("Sing"));
+    if(b){b.textContent="🎤 Sing from here";b.title="Sing from this line to the end of the song";b.onclick=()=>{S.lastRow=li;singSong(li);};}});
+  const sb=document.getElementById("sbBack");
+  if(sb){[...sb.options].forEach(o=>{if(o.value==="kar")o.disabled=!song.kar;});
+    if(sb.value==="kar"&&!song.kar)sb.value="orig";}
+}
+{const _render=render;render=function(){_render();try{renderActions();}catch(e){console.warn(e);}};}
+
+/* ---------- one-time tidy-up of songs imported with the first version ---------- */
+(function migrate(){
+  let changed=false;
+  songs.forEach(sg=>{if(!sg.v2&&sg.lines.length&&sg.lines.every(l=>l.tc&&l.tc.length===l.syl.length)&&sg.id!=="demo"){try{repackSong(sg);changed=true;}catch(e){console.warn(e);}}});
+  if(changed)save();
+  render();
+})();
+
+/* ---------- songs folder: pick it once, then import songs and karaoke tracks from a list ---------- */
+const AUDIO_RE=/\.(mp3|m4a|mp4|wav|aac|flac|ogg|opus|webm|aiff?)$/i;
+async function scanSrc(){
+  srcFiles=[];if(!srcOK)return;
+  try{for await(const [name,h] of srcDir.entries())if(h.kind==="file"&&AUDIO_RE.test(name)&&!name.startsWith("."))srcFiles.push(name);}catch(e){srcOK=false;}
+  srcFiles.sort((a,b)=>a.localeCompare(b));
+}
+async function chooseSrc(){
+  try{srcDir=await window.showDirectoryPicker({id:"pitchmap-songs",mode:"read"});}catch(e){return;}
+  await kvSet("srcdir",srcDir);srcOK=true;await scanSrc();renderSrc();
+}
+async function reconnectSrc(){if(srcDir&&await srcDir.requestPermission({mode:"read"})==="granted"){srcOK=true;await scanSrc();renderSrc();}}
+function renderSrc(){
+  const box=document.getElementById("srcBox");if(!box)return;box.innerHTML="";
+  const add=(t,cls)=>{const d=document.createElement("div");if(cls)d.className=cls;d.textContent=t;box.appendChild(d);};
+  const btn=(t,fn)=>{const b=document.createElement("button");b.textContent=t;b.onclick=fn;box.appendChild(b);};
+  if(!("showDirectoryPicker" in window)){add("Needs Chrome on a Mac.","warn");return;}
+  if(!srcDir){add("Pick the folder where you keep song and karaoke files. After that you choose them from a list.");btn("Choose songs folder…",chooseSrc);}
+  else{const nm=document.createElement("div");nm.innerHTML="📁 <b></b>";nm.querySelector("b").textContent=srcDir.name;box.appendChild(nm);
+    if(!srcOK){add("Chrome needs your OK again to read it.","warn");btn("Reconnect",reconnectSrc);}
+    else{add("✓ "+srcFiles.length+" audio file"+(srcFiles.length===1?"":"s"),"ok");btn("Refresh",async()=>{await scanSrc();renderSrc();});}
+    btn("Change folder…",chooseSrc);}
+  // import dialog list
+  let sel=document.getElementById("imSrc");
+  if(!sel){sel=document.createElement("select");sel.id="imSrc";sel.style.cssText="margin-top:6px;font:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%";
+    document.getElementById("drop").insertAdjacentElement("afterend",sel);
+    sel.onchange=()=>{const t=document.getElementById("imTitle");if(sel.value&&!t.value)t.value=guessTitle(sel.value).title;const a=document.getElementById("imArtist");if(sel.value&&!a.value)a.value=guessTitle(sel.value).artist;};}
+  sel.style.display=srcOK&&srcFiles.length?"":"none";sel.innerHTML="";
+  const o0=document.createElement("option");o0.value="";o0.textContent="…or pick from your songs folder";sel.appendChild(o0);
+  srcFiles.forEach(f=>{const o=document.createElement("option");o.value=f;o.textContent=f;sel.appendChild(o);});
+  try{renderActions();}catch(e){}
+}
+function guessTitle(name){ // "Artist - Title (Official Audio) [id].mp4" -> {artist,title}
+  let n=name.replace(/\.[^.]+$/,"").replace(/\[[^\]]*\]/g,"").replace(/\((official|lyrics?|audio|video|karaoke|instrumental|hd|hq|remaster)[^)]*\)/ig,"").replace(/\b(karaoke|instrumental)( version)?\b/ig,"").replace(/_/g," ").replace(/\s+/g," ").trim();
+  const m=n.split(/\s+[-–—]\s+/);
+  return m.length>=2?{artist:m[0].trim(),title:m.slice(1).join(" - ").trim()}:{artist:"",title:n};
+}
+// Import straight from the songs folder (also handy for testing): returns the new song or throws
+async function importFromFolder(fileName,opts){
+  opts=opts||{};if(!srcOK)throw new Error("Songs folder not connected");
+  const f=await (await srcDir.getFileHandle(fileName)).getFile();
+  const g=guessTitle(fileName);
+  pendingFile=f;document.getElementById("imTitle").value=opts.title||g.title;document.getElementById("imArtist").value=opts.artist!==undefined?opts.artist:g.artist;
+  document.getElementById("imLyrics").value=opts.lyrics||"";lrcState=null;document.getElementById("imSep").checked=opts.separate!==false;
+  const sl=document.getElementById("imSrc");if(sl)sl.value="";
+  window.__lastImport=null;await runImportV2();
+  if(!window.__lastImport||!window.__lastImport.ok)throw new Error(window.__lastImport?window.__lastImport.err:"import failed");
+  if(opts.karaoke){const k=await (await srcDir.getFileHandle(opts.karaoke)).getFile();await addKaraoke(k);}
+  return song;
+}
+(function srcUi(){
+  const h=document.createElement("h3");h.textContent="Songs folder";const box=document.createElement("div");box.className="folder";box.id="srcBox";
+  const anchor=[...document.querySelectorAll("aside h3")].find(x=>x.textContent==="Save folder");
+  anchor.insertAdjacentElement("beforebegin",h);anchor.insertAdjacentElement("beforebegin",box);
+  (async()=>{try{srcDir=await kvGet("srcdir");}catch(e){}
+    if(srcDir){try{srcOK=(await srcDir.queryPermission({mode:"read"}))==="granted";}catch(e){srcOK=false;}}
+    await scanSrc();renderSrc();})();
+})();
