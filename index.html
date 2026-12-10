@@ -137,7 +137,8 @@
   <div class="drop" id="drop">Drop an audio file here, or click to choose (mp3, m4a, wav)</div>
   <input type="file" id="imFile" accept="audio/*" style="display:none">
   <label>Lyrics: one sung line per row. Split long words with hyphens (fall-ing) so each sung note gets its own syllable.</label>
-  <textarea id="imLyrics" placeholder="Paste the lyrics here"></textarea>
+  <select id="imReuse" style="margin-bottom:6px;font:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%"></select>
+  <textarea id="imLyrics" placeholder="Paste the lyrics here, or reuse them from a song above"></textarea>
   <label class="chk"><input type="checkbox" id="imSep" checked> Remove instruments first (untick if the recording is just a voice)</label>
   <div class="prog" id="prog"><div></div></div>
   <div class="status" id="status"></div>
@@ -496,7 +497,13 @@ function reanalyse(sg){
 /* ---------- import dialog ---------- */
 let pendingFile=null;
 const modal=document.getElementById("modal"),drop=document.getElementById("drop"),fileIn=document.getElementById("imFile");
-document.getElementById("openImport").onclick=()=>{modal.style.display="flex";};
+function fillReuse(){const sel=document.getElementById("imReuse");sel.innerHTML="";
+  const o0=document.createElement("option");o0.value="";o0.textContent="Reuse lyrics from a song you already have…";sel.appendChild(o0);
+  songs.forEach((sg,i)=>{const o=document.createElement("option");o.value=i;o.textContent=sg.title;sel.appendChild(o);});
+  sel.onchange=()=>{const sg=songs[+sel.value];if(sel.value===""||!sg)return;
+    document.getElementById("imLyrics").value=sg.lyrics||sg.lines.map(l=>l.syl.join(" ")).join("\n");
+    const t=document.getElementById("imTitle");if(!t.value)t.value=sg.title.replace(/ \(from recording\)$/,"");};}
+document.getElementById("openImport").onclick=()=>{fillReuse();modal.style.display="flex";};
 document.getElementById("imCancel").onclick=()=>{modal.style.display="none";};
 drop.onclick=()=>fileIn.click();
 const setFile=f=>{pendingFile=f;drop.textContent="🎵 "+f.name;drop.classList.add("has");if(!document.getElementById("imTitle").value)document.getElementById("imTitle").value=f.name.replace(/\.[^.]+$/,"");};
@@ -517,6 +524,7 @@ async function runImport(arrayBuf,title,lyr,fileName){
       det=new AudioBuffer({length:voc.length,sampleRate:44100,numberOfChannels:1});det.copyToChannel(voc,0);
     }
     const {song:s}=await buildSong(det,title,lyr,p=>prog.firstChild.style.width=(p*100)+"%",t=>status.textContent=t);
+    s.lyrics=lyr;
     if(songs.some(x=>x.title===s.title))s.title+=" (from recording)";
     audioCache[s.id]=buf;audioUrl[s.id]=URL.createObjectURL(new Blob([raw]));if(fileName){s.audioFile=s.id+"-"+fileName.replace(/[^\w.\-]+/g,"_");pendingAudio[s.audioFile]=raw;}songs.push(s);song=s;save();render();modal.style.display="none";status.textContent="";prog.style.display="none";
   }catch(err){status.textContent="⚠ "+err.message;}
