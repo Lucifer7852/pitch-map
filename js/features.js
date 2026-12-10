@@ -512,7 +512,11 @@ let rootDir=null;
 async function useRoot(){
   // If the picked folder itself holds the audio files (e.g. he picked "Songs"), read songs from it directly.
   let own=false;try{for await(const [name,h] of rootDir.entries())if(h.kind==="file"&&/\.(mp3|m4a|mp4|wav|aac|flac|ogg|opus|webm|aiff?)$/i.test(name)&&!name.startsWith(".")){own=true;break;}}catch(e){}
-  srcDir=own?rootDir:await rootDir.getDirectoryHandle("Songs",{create:true});
+  if(own){ // the Songs folder itself was picked: read songs from it, create nothing inside it, and ask for the parent
+    srcDir=rootDir;srcOK=true;dir=null;dirOK=false;await scanSrc();renderSrc();renderFolder();
+    const fb=document.getElementById("folderBox");const w=document.createElement("div");w.className="warn";w.textContent="You picked the folder that holds the songs. Pick the \u201cSinging App\u201d folder above it instead, so saves go into its Saves folder.";fb.insertBefore(w,fb.firstChild);
+    return;}
+  srcDir=await rootDir.getDirectoryHandle("Songs",{create:true});
   dir=await rootDir.getDirectoryHandle("Saves",{create:true});
   srcOK=true;dirOK=true;await scanSrc();renderSrc();await loadFromFolder();
 }
