@@ -510,7 +510,9 @@ async function importFromFolder(fileName,opts){
 /* ---------- one app folder: pick "Singing App" once; Songs/ is read for imports, Saves/ gets every auto-save ---------- */
 let rootDir=null;
 async function useRoot(){
-  srcDir=await rootDir.getDirectoryHandle("Songs",{create:true});
+  // If the picked folder itself holds the audio files (e.g. he picked "Songs"), read songs from it directly.
+  let own=false;try{for await(const [name,h] of rootDir.entries())if(h.kind==="file"&&/\.(mp3|m4a|mp4|wav|aac|flac|ogg|opus|webm|aiff?)$/i.test(name)&&!name.startsWith(".")){own=true;break;}}catch(e){}
+  srcDir=own?rootDir:await rootDir.getDirectoryHandle("Songs",{create:true});
   dir=await rootDir.getDirectoryHandle("Saves",{create:true});
   srcOK=true;dirOK=true;await scanSrc();renderSrc();await loadFromFolder();
 }
