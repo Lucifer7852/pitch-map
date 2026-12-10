@@ -24,6 +24,10 @@
   .song:hover{background:#e6e4de}
   .song.active{background:#fff;box-shadow:0 1px 2px #0001;color:var(--ink);font-weight:600}
   .song.add{color:var(--dot)}
+  .song{display:flex;align-items:center;gap:6px}.song span{flex:1;min-width:0}
+  .song .del{border:0;background:none;color:#999;cursor:pointer;opacity:0;font-size:12px;padding:2px 4px;border-radius:4px}
+  .song:hover .del{opacity:1}.song .del:hover{background:#ddd;color:#c00}
+  .song.confirm{flex-wrap:wrap;background:#fff3f3}.song .yes,.song .no{border:1px solid var(--line);border-radius:6px;font:12px inherit;padding:3px 8px;cursor:pointer;background:#fff}.song .yes{background:#e5484d;color:#fff;border-color:#e5484d}
   main{padding:0 36px 60px 46px}
   .toolbar{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:10px;align-items:center;padding:16px 0 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
   .seg{display:flex;background:#e8e6e0;border-radius:9px;padding:3px}
@@ -168,7 +172,14 @@ function lineRange(ln){
 
 function renderSidebar(){
   const sl=document.getElementById("songlist"); sl.innerHTML="";
-  songs.forEach(s=>{const d=document.createElement("div");d.className="song"+(s===song?" active":"");d.textContent=s.title;d.onclick=()=>{song=s;render();};sl.appendChild(d);});
+  songs.forEach(s=>{const d=document.createElement("div");d.className="song"+(s===song?" active":"");
+    const t=document.createElement("span");t.textContent=s.title;d.appendChild(t);
+    const x=document.createElement("button");x.className="del";x.textContent="✕";x.title="Delete this song";d.appendChild(x);
+    x.onclick=e=>{e.stopPropagation();d.classList.add("confirm");t.textContent="Delete “"+s.title+"”?";x.remove();
+      const y=document.createElement("button");y.className="yes";y.textContent="Delete";const n=document.createElement("button");n.className="no";n.textContent="Keep";
+      y.onclick=ev=>{ev.stopPropagation();songs.splice(songs.indexOf(s),1);if(!songs.length)songs.push(JSON.parse(JSON.stringify(SAMPLE)));if(song===s)song=songs[0];delete audioCache[s.id];save();render();};
+      n.onclick=ev=>{ev.stopPropagation();renderSidebar();};d.appendChild(y);d.appendChild(n);};
+    d.onclick=()=>{song=s;render();};sl.appendChild(d);});
 }
 
 function render(){
