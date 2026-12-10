@@ -308,7 +308,7 @@ function toMono(buf){
   return {x:out,sr};
 }
 async function detectPitch(x,sr,onProg){
-  const Wn=Math.round(sr*0.046),hop=Math.round(sr*0.0116),tauMin=Math.floor(sr/1100),tauMax=Math.ceil(sr/65);
+  const Wn=Math.round(sr*0.046),hop=Math.round(sr*0.0116),tauMin=Math.floor(sr/1100),tauMax=Math.ceil(sr/75);
   const nF=Math.max(0,Math.floor((x.length-Wn-tauMax)/hop));
   const rms=new Float32Array(nF);let maxR=0;
   for(let f=0;f<nF;f++){let s=0;const o=f*hop;for(let j=0;j<Wn;j++)s+=x[o+j]*x[o+j];rms[f]=Math.sqrt(s/Wn);if(rms[f]>maxR)maxR=rms[f];}
@@ -333,10 +333,16 @@ async function detectPitch(x,sr,onProg){
   return {midi:out,hopSec:hop/sr};
 }
 function median(a){const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];}
-function smooth(m){ // median filter 5, also fixes octave jumps
-  const out=m.slice();
-  for(let i=0;i<m.length;i++){if(m[i]==null)continue;const w=[];for(let k=-2;k<=2;k++)if(m[i+k]!=null)w.push(m[i+k]);
-    let v=median(w);if(Math.abs(m[i]-v)>10)out[i]=v;else out[i]=w.length>=3?v:m[i];}
+function smooth(m){
+  // a) short median filter (removes single-frame glitches)
+  const s1=m.slice();
+  for(let i=0;i<m.length;i++){if(m[i]==null)continue;const w=[];for(let k=-2;k<=2;k++)if(m[i+k]!=null)w.push(m[i+k]);s1[i]=w.length>=3?median(w):m[i];}
+  // b) octave errors: compare with the median of the surrounding ~0.6 s and fold jumps of about an octave back
+  const out=s1.slice(),W=26;
+  for(let i=0;i<s1.length;i++){if(s1[i]==null)continue;const w=[];for(let k=-W;k<=W;k+=2)if(s1[i+k]!=null)w.push(s1[i+k]);
+    if(w.length<6)continue;const ref=median(w);let v=s1[i];
+    while(v-ref>9.5)v-=12; while(ref-v>9.5)v+=12;
+    out[i]=Math.abs(v-ref)>9.5?null:v;} // still far off after folding: treat as noise
   return out;
 }
 function segment(m,hopSec){
@@ -360,7 +366,7 @@ function fitTo(segs,N){
   while(segs.length>N){
     let bi=0,bc=1e9;
     for(let i=0;i<segs.length-1;i++){const a=segs[i],b=segs[i+1];
-      const c=Math.abs(a.pitch-b.pitch)+(b.t0-a.t1)*4+Math.min(a.t1-a.t0,b.t1-b.t0)*-2;if(c<bc){bc=c;bi=i;}}
+      const c=Math.abs(a.pitch-b.pitch)*0.5+(b.t0-a.t1)*4+Math.min(a.t1-a.t0,b.t1-b.t0)*8;if(c<bc){bc=c;bi=i;}}
     const a=segs[bi],b=segs[bi+1];
     segs.splice(bi,2,{t0:a.t0,t1:b.t1,pitch:(a.t1-a.t0)>=(b.t1-b.t0)?a.pitch:b.pitch});
   }
@@ -370,9 +376,61 @@ function fitTo(segs,N){
   }
   return segs;
 }
+// Break a long sung line at its natural breath points: the biggest gaps in time,
+// preferring places where a new capitalised phrase starts. Keeps every annotation.
+const MAXSYL=16;
+function splitLine(ln){
+  const n=ln.syl.length;
+  if(n<=MAXSYL||!ln.tc||ln.tc.length!==n)return [ln];
+  let bk=-1,best=-1;
+  for(let k=4;k<=n-4;k++){
+    let sc=ln.tc[k]-ln.tc[k-1];
+    if(/^[A-Z]/.test(ln.syl[k]))sc+=0.35;
+    if(/[,.?!;:]$/.test(ln.syl[k-1]))sc+=0.25;
+    sc-=Math.abs(k-n/2)/n*0.2; // mild preference for balanced halves
+    if(sc>best){best=sc;bk=k;}
+  }
+  const cut=(ln.tc[bk-1]+ln.tc[bk])/2;
+  const part=(a,b,t0,t1)=>{
+    const inR=i=>i>=a&&i<b;
+    const pron={};for(const k in (ln.pron||{}))if(inR(+k))pron[+k-a]=ln.pron[k];
+    return {...ln,syl:ln.syl.slice(a,b),p:ln.p.slice(a,b),tc:ln.tc.slice(a,b),t0,t1,
+      trace:(ln.trace||[]).filter(([t])=>t>=t0-0.1&&t<=t1+0.1),
+      beats:(ln.beats||[]).filter(inR).map(i=>i-a),
+      marks:(ln.marks||[]).filter(m=>m.b>=a&&m.a<b).map(m=>({...m,a:Math.max(m.a,a)-a,b:Math.min(m.b,b-1)-a})),
+      notes:(ln.notes||[]).filter(x=>inR(x.i)).map(x=>({...x,i:x.i-a})),
+      corr:(ln.corr||[]).filter(x=>inR(x.i)).map(x=>({...x,i:x.i-a})),pron,start:undefined};
+  };
+  return [...splitLine(part(0,bk,ln.t0,cut)),...splitLine(part(bk,n,cut,ln.t1))];
+}
 function parseLyrics(txt){
   return txt.split(/\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
     const syl=[];l.split(/\s+/).forEach(w=>{const parts=w.split("-").filter(Boolean);parts.forEach(p=>syl.push(p));});return syl;});
+}
+function fixSegments(segs){
+  // fold octave slips against neighbouring notes, then drop short notes that still jump wildly
+  for(let pass=0;pass<2;pass++)segs.forEach((g,i)=>{
+    const nb=segs.slice(Math.max(0,i-4),i).concat(segs.slice(i+1,i+5)).map(x=>x.pitch);if(nb.length<3)return;
+    const ref=median(nb);while(g.pitch-ref>9.5)g.pitch-=12;while(ref-g.pitch>9.5)g.pitch+=12;});
+  return segs.filter((g,i)=>{const nb=segs.slice(Math.max(0,i-3),i).concat(segs.slice(i+1,i+4)).map(x=>x.pitch);
+    return !(nb.length>=3&&Math.abs(g.pitch-median(nb))>8&&(g.t1-g.t0)<0.25);});
+}
+function analyse(sm,hopSec,lines){
+  const N=lines.reduce((a,l)=>a+l.length,0);
+  let segs=segment(sm,hopSec);
+  if(!segs.length) throw new Error("No sung notes found. Try a clearer recording.");
+  segs=fixSegments(segs);
+  const found=segs.length;
+  segs=fitTo(segs,N);
+  const base=Math.round(median(segs.map(g=>g.pitch)))-5; // dots sit around the middle of the staff
+  let k=0;
+  const out=lines.map(syl=>{
+    const ss=segs.slice(k,k+syl.length);k+=syl.length;
+    const t0=ss[0].t0,t1=ss[ss.length-1].t1,trace=[];
+    for(let f=Math.floor((t0-.1)/hopSec);f<=Math.ceil((t1+.1)/hopSec);f++){if(f<0||f>=sm.length)continue;trace.push([+(f*hopSec).toFixed(3),sm[f]==null?null:+(sm[f]-base).toFixed(2)]);}
+    return {syl,p:ss.map(g=>Math.round(g.pitch)-base),tc:ss.map(g=>+((g.t0+g.t1)/2).toFixed(3)),t0,t1,trace,beats:[],marks:[],notes:[],corr:[]};
+  }).flatMap(splitLine);
+  return {lines:out,base,found,N};
 }
 async function buildSong(buf,title,lyricsTxt,onProg,onStatus){
   onStatus("Reading audio…");
@@ -381,23 +439,23 @@ async function buildSong(buf,title,lyricsTxt,onProg,onStatus){
   const {midi,hopSec}=await detectPitch(x,sr,onProg);
   const sm=smooth(midi);
   const lines=parseLyrics(lyricsTxt);
-  const N=lines.reduce((a,l)=>a+l.length,0);
-  let segs=segment(sm,hopSec);
-  if(!segs.length) throw new Error("No sung notes found. Try a clearer, voice-only recording.");
-  const found=segs.length;
-  segs=fitTo(segs,N);
-  const base=Math.round(segs[0].pitch);
-  let k=0;
-  const out=lines.map(syl=>{
-    const ss=segs.slice(k,k+syl.length);k+=syl.length;
-    const t0=ss[0].t0,t1=ss[ss.length-1].t1,trace=[];
-    for(let f=Math.floor((t0-.1)/hopSec);f<=Math.ceil((t1+.1)/hopSec);f++){if(f<0||f>=sm.length)continue;trace.push([+(f*hopSec).toFixed(3),sm[f]==null?null:+(sm[f]-base).toFixed(2)]);}
-    return {syl,p:ss.map(s=>Math.round(s.pitch)-base),tc:ss.map(s=>+((s.t0+s.t1)/2).toFixed(3)),t0,t1,trace,beats:[],marks:[],notes:[],corr:[]};
-  });
+  const r=analyse(sm,hopSec,lines);
   const id="s"+Date.now();
-  return {song:{id,title:title||"Untitled song",meta:`Auto-detected from your recording (${found} notes found for ${N} syllables) · drag wrong dots with “Fix dot”`,baseMidi:base,lines:out}};
+  return {song:{id,title:title||"Untitled song",meta:`Auto-detected from your recording (${r.found} notes found for ${r.N} syllables) · drag wrong dots with “Fix dot”`,baseMidi:r.base,lines:r.lines,hopSec,track:null}};
 }
-
+// Re-run note finding on a song already imported (uses its stored pitch curve; annotations are reset)
+function reanalyse(sg){
+  const pts=new Map();sg.lines.forEach(l=>(l.trace||[]).forEach(([t,m])=>pts.set(t,m==null?null:m+sg.baseMidi)));
+  const ts=[...pts.keys()].sort((a,b)=>a-b);if(ts.length<10)return false;
+  let hop=sg.hopSec;if(!hop){const d=[];for(let i=1;i<Math.min(ts.length,200);i++)d.push(ts[i]-ts[i-1]);hop=median(d);}
+  const n=Math.round(ts[ts.length-1]/hop)+1,raw=new Array(n).fill(null);
+  ts.forEach(t=>{const i=Math.round(t/hop);if(i<n)raw[i]=pts.get(t);});
+  const lines=[sg.lines.flatMap(l=>l.syl)];
+  const r=analyse(smooth(raw),hop,lines);
+  sg.lines=r.lines;sg.baseMidi=r.base;sg.hopSec=hop;
+  sg.meta=`Auto-detected from your recording (${r.found} notes found for ${r.N} syllables) · drag wrong dots with “Fix dot”`;
+  return true;
+}
 /* ---------- import dialog ---------- */
 let pendingFile=null;
 const modal=document.getElementById("modal"),drop=document.getElementById("drop"),fileIn=document.getElementById("imFile");
@@ -417,11 +475,12 @@ async function runImport(arrayBuf,title,lyr,fileName){
     const buf=await new OfflineAudioContext(2,1,44100).decodeAudioData(arrayBuf);
     let det=buf;
     if(document.getElementById("imSep").checked){
-      const {separateVocals}=await import("./js/separate.js?v=3");
+      const {separateVocals}=await import("./js/separate.js?v=4");
       const voc=await separateVocals(buf,t=>status.textContent=t,p=>prog.firstChild.style.width=(p*100)+"%");
       det=new AudioBuffer({length:voc.length,sampleRate:44100,numberOfChannels:1});det.copyToChannel(voc,0);
     }
     const {song:s}=await buildSong(det,title,lyr,p=>prog.firstChild.style.width=(p*100)+"%",t=>status.textContent=t);
+    if(songs.some(x=>x.title===s.title))s.title+=" (from recording)";
     audioCache[s.id]=buf;audioUrl[s.id]=URL.createObjectURL(new Blob([raw]));if(fileName){s.audioFile=s.id+"-"+fileName.replace(/[^\w.\-]+/g,"_");pendingAudio[s.audioFile]=raw;}songs.push(s);song=s;save();render();modal.style.display="none";status.textContent="";prog.style.display="none";
   }catch(err){status.textContent="⚠ "+err.message;}
 }
