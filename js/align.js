@@ -152,7 +152,11 @@ function alignLines(raw,hop,env,lrc,sylsOfLine,durSec){
     if(inW.length)fit=assignSyl(inW,syl.length,env,hop,w);
     else{const span=Math.min(w1-w0-0.35,syl.length*0.6);fit=syl.map((_,k)=>({t0:w0+0.35+span*k/syl.length,t1:w0+0.35+span*(k+1)/syl.length,pitch:prevPitch,guess:true}));}
     fit.forEach(g=>{if(g.pitch!=null)prevPitch=g.pitch;});
-    res.push({syl,fit});});
+    // cross-check the words against what was actually sung in this stretch
+    const sung=inW.reduce((s,g)=>s+g.t1-g.t0,0);let weak=null;
+    if(!inW.length)weak="no singing found here";
+    else if(sung<syl.length*0.09||inW.length<syl.length*0.34)weak="fewer sung notes than words: check";
+    res.push({syl,fit,weak});});
   return {res,offset:d,tune,sm,notes:all};
 }
 
@@ -164,14 +168,15 @@ analyseSynced=function(sm,hop,lrc,durSec){
   const A=alignLines(same?lastRaw:sm,hop,same?lastEnv:null,lrc,sylsOfLine,durSec);
   if(!A.notes.length)throw new Error("No sung notes found. Try a clearer recording.");
   const F={syl:[],p:[],tc:[],ts:[],te:[],trace:[],beats:[],marks:[],notes:[],corr:[],pron:{},timed:true},bounds=[],pitches=[];
-  A.res.forEach(({syl,fit})=>{bounds.push(F.syl.length);
+  let nWeak=0;
+  A.res.forEach(({syl,fit,weak})=>{bounds.push(F.syl.length);if(weak){nWeak++;F.notes.push({i:F.syl.length,text:weak,auto:true});}
     lyricPhrases(syl).forEach(ph=>bounds.push(F.syl.length+ph[0]));
     fit.forEach((g,k)=>{F.syl.push(syl[k]);pitches.push(g.pitch==null?null:g.pitch-A.tune);F.ts.push(+g.t0.toFixed(3));F.te.push(+g.t1.toFixed(3));F.tc.push(+((g.t0+g.t1)/2).toFixed(3));});});
   const known=pitches.filter(x=>x!=null);
   const base=Math.round(median(known))-5;
   F.p=pitches.map(x=>x==null?5:Math.round(x)-base);
   for(let f=0;f<A.sm.length;f+=2)if(A.sm[f]!=null)F.trace.push([+(f*hop).toFixed(3),+(A.sm[f]-A.tune-base).toFixed(2)]);
-  return {lines:packRows(F,bounds),base,found:A.notes.length,N:F.syl.length,offset:A.offset,tune:A.tune};
+  return {lines:packRows(F,bounds),base,found:A.notes.length,N:F.syl.length,offset:A.offset,tune:A.tune,weak:nWeak,nLines:A.res.length};
 };
 
 /* ---------- syllables: common lyric words the rules get wrong ---------- */
