@@ -305,15 +305,30 @@ async function singSong(startRow){
   else{const p0=performance.now();now=()=>startT+(performance.now()-p0)/1000*speed;}
   const anyOct=document.getElementById("octFree").checked;
   let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
+  let acc=[],fr=[],done=0,live=null;const LAT=0.09; // the mic and the pitch finder lag a little behind the music
+  const tol=+(document.getElementById("sbTol")||{value:1}).value;
+  const settle=upto=>{const g=geo[r],ln=sg.lines[r];if(!g||!ln)return;
+    for(;done<upto&&done<acc.length;done++){const a=acc[done].slice().sort((x,y)=>x-y);stat.f++;all.f++;
+      const x=g.xOf(done);
+      if(a.length>=3&&a.length>=0.18*fr[done]){ // heard: one dot for this word, at the pitch you sang
+        const d=a[Math.floor(a.length/2)],ad=Math.abs(d),col=ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d";
+        const y=g.yOf(shown(ln,done)+Math.max(-9,Math.min(9,d)));
+        if(prev)el("line",{x1:prev.x,y1:prev.y,x2:x,y2:y,stroke:"#475569","stroke-width":2,"stroke-linecap":"round",opacity:.7},layer);
+        const c=el("circle",{cx:x,cy:y,r:6.5,fill:col,stroke:"#fff","stroke-width":2},layer);
+        const tip=el("title",{},c);tip.textContent=ad<=tol?"On the note":(d>0?"About "+ad.toFixed(1)+" notes too high":"About "+ad.toFixed(1)+" notes too low");
+        prev={x,y};stat.v++;all.v++;if(ad<=tol){stat.on++;all.on++;}
+      }else{el("circle",{cx:x,cy:g.H-12,r:3.5,fill:"none",stroke:"#94a3b8","stroke-width":1.5},layer);prev=null;} // not heard: small grey ring, not counted as wrong
+    }};
   document.querySelectorAll(".singlayer").forEach(e=>e.remove());
-  const finishRow=()=>{if(r>=0&&stat&&stat.f>10){S.rowScores[r]=Math.round(100*stat.on/Math.max(stat.v,stat.f*0.5));}
+  const finishRow=()=>{if(r>=0&&stat){settle(acc.length);if(stat.v>=Math.max(2,stat.f*0.3))S.rowScores[r]=Math.round(100*stat.on/stat.v);}
+    if(live){live.remove();live=null;}
     if(head){head.remove();head=null;}if(label){label.remove();label=null;}};
   while(!S.stop){
     const t=now();
     if(t>T[T.length-1].end+0.6||(au&&au.ended))break;
     if(S.nudged){S.nudged=false;if(au&&sg.kar){bk.off=sg.kar.offset;}}
     let nr=r<0?startRow:r;while(nr+1<T.length&&t>=T[nr+1].t0-Math.min(1.2,Math.max(0.3,(T[nr+1].t0-T[nr].end)/2)))nr++;
-    if(nr!==r){finishRow();r=nr;const g=geo[r];stat={on:0,v:0,f:0};prev=null;
+    if(nr!==r){finishRow();r=nr;const g=geo[r];stat={on:0,v:0,f:0};prev=null;acc=sg.lines[r].syl.map(()=>[]);fr=sg.lines[r].syl.map(()=>0);done=0;
       if(g){layer=el("g",{class:"singlayer"},g.svg);
         head=el("line",{y1:LYR-14,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:.55},layer);
         label=el("text",{x:g.xOf(0)-g.step/2,y:LYR-24,"font-size":13,"font-weight":700,fill:"var(--dot)"},layer);
@@ -324,22 +339,23 @@ async function singSong(startRow){
       const x=Math.max(LEFT-10,Math.min(W-RIGHT,rowX(R.c,g,t)));
       head.setAttribute("x1",x);head.setAttribute("x2",x);
       const lead=R.t0-t;label.textContent=lead>0.2?(lead>3.2?"":"Sing in "+Math.ceil(lead/ (1))+"…"):"";
-      if(t>=R.st[0]-0.05&&t<=R.end+0.15){
-        let i=0;while(i+1<R.st.length&&t>=R.st[i+1])i++;
-        stat.f++;all.f++;
+      const tt=t-LAT;
+      if(tt>=R.st[0]-0.12&&tt<=R.end+0.3){
+        let i=0;while(i+1<R.st.length&&tt>=R.st[i+1])i++;
+        fr[i]++;
         const m=livePitch(),target=sg.baseMidi+shown(ln,i);
-        if(m!=null){let diff=m-target;if(anyOct)diff=((diff%12)+18)%12-6;
-          const ok=Math.abs(diff)<=0.6;stat.v++;all.v++;if(ok){stat.on++;all.on++;}
-          const y=g.yOf(shown(ln,i)+Math.max(-9,Math.min(9,diff)));
-          if(prev&&Math.abs(x-prev.x)<14)el("line",{x1:prev.x,y1:prev.y,x2:x,y2:y,stroke:ok?"#16a34a":"#e5484d","stroke-width":4,"stroke-linecap":"round",opacity:.9},layer);
-          prev={x,y};}else prev=null;
-      }else prev=null;
+        if(m!=null){let diff=m-target;if(anyOct)diff=((diff%12)+18)%12-6;acc[i].push(diff);
+          if(!live)live=el("circle",{r:5,fill:"none",stroke:"var(--ink)","stroke-width":2,opacity:.6},layer);
+          live.setAttribute("cx",x);live.setAttribute("cy",g.yOf(shown(ln,i)+Math.max(-9,Math.min(9,diff))));live.setAttribute("visibility","visible");
+        }else if(live)live.setAttribute("visibility","hidden");
+        if(i>done&&tt>=R.st[i]+0.12)settle(i); // the word before is finished: place its dot
+      }else if(tt>R.end+0.3)settle(acc.length);
     }
     await new Promise(q=>requestAnimationFrame(q));
   }
   finishRow();if(au){au.pause();}S.au=null;
-  const total=all.f>10?Math.round(100*all.on/Math.max(all.v,all.f*0.5)):null;
-  S.msg=total==null?"Stopped":(S.stop?"Stopped. ":"Done! ")+total+"% on pitch";
+  const total=all.v>=3?Math.round(100*all.on/all.v):null;
+  S.msg=total==null?(all.f>5?"I could not hear you. Sing closer to the mic, or check Chrome is using the right microphone.":"Stopped"):(S.stop?"Stopped. ":"Done! ")+total+"% of your notes on pitch · heard "+all.v+" of "+all.f+" words";
   S.running=false;S.stop=false;renderSingBar();
 }
 singLine=function(li){singSong(li);};
@@ -403,6 +419,7 @@ function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).to
     <label>Volume <input type="range" id="sbVol" min="0" max="1" step="0.05" value="0.7" style="width:80px;vertical-align:middle"></label>
     <label>Speed <select id="sbSpeed"><option value="1">100%</option><option value="0.9">90%</option><option value="0.8">80%</option><option value="0.7">70%</option></select></label>
     <label title="With headphones the mic hears only you, which gives the most accurate check"><input type="checkbox" id="sbHead"> I'm wearing headphones</label>
+    <label title="How close to the note you must be for a green dot">Strictness <select id="sbTol"><option value="1.5">Relaxed</option><option value="1" selected>Normal</option><option value="0.6">Strict</option></select></label>
     <span class="nud" id="sbNud"></span>
     <span id="sbRows"></span>
     <button class="bx" id="sbClose" title="Close">✕</button>`;

@@ -258,3 +258,20 @@ async function refindNotes(){
   const b=document.createElement("button");b.className="btn";b.id="refindBtn";b.textContent="↻ Find the notes again";b.onclick=refindNotes;
   const msg=document.getElementById("actMsg");if(msg&&msg.parentElement===box)box.insertBefore(b,msg);else box.appendChild(b);};
   try{renderActions();}catch(e){}})();
+
+/* ---------- live mic pitch v2: adapts to how loud the room and the mic are ---------- */
+const micLv=[];
+livePitch=function(){
+  const {an,buf,sr}=mic;an.getFloatTimeDomainData(buf);
+  const f=Math.max(1,Math.round(sr/11025)),n=Math.floor(buf.length/f),x=new Float32Array(n),dsr=sr/f;
+  let e=0;for(let i=0;i<n;i++){let s=0;for(let k=0;k<f;k++)s+=buf[i*f+k];x[i]=s/f;e+=x[i]*x[i];}
+  const rms=Math.sqrt(e/n);micLv.push(rms);if(micLv.length>240)micLv.shift();
+  const sorted=micLv.slice().sort((a,b)=>a-b),floor=sorted[Math.floor(sorted.length*0.15)]||0;
+  if(rms<Math.max(0.0035,floor*2.2))return null; // quieter than the room: nobody is singing
+  const tauMin=Math.floor(dsr/1000),tauMax=Math.ceil(dsr/65),Wn=n-tauMax-2,d=new Float32Array(tauMax+2);
+  for(let tau=1;tau<=tauMax+1;tau++){let s=0;for(let j=0;j<Wn;j++){const v=x[j]-x[j+tau];s+=v*v;}d[tau]=s;}
+  let run=0;for(let tau=1;tau<=tauMax+1;tau++){run+=d[tau];d[tau]=run?d[tau]*tau/run:1;}
+  for(let tau=tauMin;tau<=tauMax;tau++){if(d[tau]<0.2){while(tau+1<=tauMax&&d[tau+1]<d[tau])tau++;
+    const a=d[tau-1],b=d[tau],c=d[tau+1],den=a-2*b+c,sh=den?0.5*(a-c)/den:0;return 69+12*Math.log2(dsr/(tau+sh)/440);}}
+  return null;
+};
