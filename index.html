@@ -415,13 +415,48 @@ function fixSegments(segs){
   return segs.filter((g,i)=>{const nb=segs.slice(Math.max(0,i-3),i).concat(segs.slice(i+1,i+4)).map(x=>x.pitch);
     return !(nb.length>=3&&Math.abs(g.pitch-median(nb))>8&&(g.t1-g.t0)<0.25);});
 }
+// Phrase-level alignment: split the lyrics into phrases (new capitalised word or after punctuation),
+// split the singing into phrases (breaths = gaps), match them in order with dynamic programming,
+// then give each syllable a note inside its matched phrase. Returns exactly one note per syllable.
+function lyricPhrases(syl){
+  const out=[];let cur=[];
+  syl.forEach((w,i)=>{const prev=syl[i-1]||"";
+    if(cur.length&&((/^[A-Z]/.test(w)&&w!=="I"&&!/^I'/.test(w))||/[,.?!;:]$/.test(prev))){out.push(cur);cur=[];}
+    cur.push(i);});
+  if(cur.length)out.push(cur);return out;
+}
+function alignPhrases(segs,syl){
+  const N=syl.length;
+  if(segs.length<N*0.6||N<12)return fitTo(segs,N);
+  const LP=lyricPhrases(syl);
+  const G=[];let cur=[segs[0]];
+  for(let i=1;i<segs.length;i++){if(segs[i].t0-segs[i-1].t1>=0.3){G.push(cur);cur=[];}cur.push(segs[i]);}
+  G.push(cur);
+  const I=LP.length,K=G.length,INF=1e9,MAXB=4;
+  const cost=(i0,i1,k0,k1)=>{let s=0,n=0;for(let i=i0;i<i1;i++)s+=LP[i].length;for(let k=k0;k<k1;k++)n+=G[k].length;
+    const r=n/s;return (r<1?(1-r)*3:Math.log(r)*0.8)+0.15*((i1-i0)-1)+0.15*((k1-k0)-1);};
+  const D=Array.from({length:I+1},()=>new Float64Array(K+1).fill(INF)),B=Array.from({length:I+1},()=>new Array(K+1));
+  D[0][0]=0;
+  for(let i=0;i<=I;i++)for(let k=0;k<=K;k++){const d=D[i][k];if(d>=INF)continue;
+    if(k<K){const c=d+0.6+0.03*G[k].length;if(c<D[i][k+1]){D[i][k+1]=c;B[i][k+1]=[i,k,"skip"];}} // instrumental / noise phrase
+    for(let a=1;a<=MAXB&&i+a<=I;a++)for(let b=1;b<=MAXB&&k+b<=K;b++){const c=d+cost(i,i+a,k,k+b);
+      if(c<D[i+a][k+b]){D[i+a][k+b]=c;B[i+a][k+b]=[i,k,"m"];}}}
+  if(D[I][K]>=INF)return fitTo(segs,N);
+  const blocks=[];let i=I,k=K;
+  while(i>0||k>0){const [pi,pk,t]=B[i][k];if(t==="m")blocks.push([pi,i,pk,k]);i=pi;k=pk;}
+  blocks.reverse();
+  const out=[];
+  for(const [i0,i1,k0,k1] of blocks){let s=0;for(let q=i0;q<i1;q++)s+=LP[q].length;
+    out.push(...fitTo(G.slice(k0,k1).flat(),s));}
+  return out.length===N?out:fitTo(segs,N);
+}
 function analyse(sm,hopSec,lines){
   const N=lines.reduce((a,l)=>a+l.length,0);
   let segs=segment(sm,hopSec);
   if(!segs.length) throw new Error("No sung notes found. Try a clearer recording.");
   segs=fixSegments(segs);
   const found=segs.length;
-  segs=fitTo(segs,N);
+  segs=alignPhrases(segs,lines.flat());
   const base=Math.round(median(segs.map(g=>g.pitch)))-5; // dots sit around the middle of the staff
   let k=0;
   const out=lines.map(syl=>{
