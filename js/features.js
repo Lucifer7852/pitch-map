@@ -465,7 +465,7 @@ function renderSrc(){
   const add=(t,cls)=>{const d=document.createElement("div");if(cls)d.className=cls;d.textContent=t;box.appendChild(d);};
   const btn=(t,fn)=>{const b=document.createElement("button");b.textContent=t;b.onclick=fn;box.appendChild(b);};
   if(!("showDirectoryPicker" in window)){add("Needs Chrome on a Mac.","warn");return;}
-  if(!srcDir){add("Pick the folder where you keep song and karaoke files. After that you choose them from a list.");btn("Choose songs folder…",chooseSrc);}
+  if(!srcDir){add("Pick your Singing App folder once. Song and karaoke files in its Songs folder then show up in a list.");btn("Choose Singing App folder…",chooseSrc);}
   else{const nm=document.createElement("div");nm.innerHTML="📁 <b></b>";nm.querySelector("b").textContent=srcDir.name;box.appendChild(nm);
     if(!srcOK){add("Chrome needs your OK again to read it.","warn");btn("Reconnect",reconnectSrc);}
     else{add("✓ "+srcFiles.length+" audio file"+(srcFiles.length===1?"":"s"),"ok");btn("Refresh",async()=>{await scanSrc();renderSrc();});}
@@ -505,4 +505,33 @@ async function importFromFolder(fileName,opts){
   (async()=>{try{srcDir=await kvGet("srcdir");}catch(e){}
     if(srcDir){try{srcOK=(await srcDir.queryPermission({mode:"read"}))==="granted";}catch(e){srcOK=false;}}
     await scanSrc();renderSrc();})();
+})();
+
+/* ---------- one app folder: pick "Singing App" once; Songs/ is read for imports, Saves/ gets every auto-save ---------- */
+let rootDir=null;
+async function useRoot(){
+  srcDir=await rootDir.getDirectoryHandle("Songs",{create:true});
+  dir=await rootDir.getDirectoryHandle("Saves",{create:true});
+  srcOK=true;dirOK=true;await scanSrc();renderSrc();await loadFromFolder();
+}
+async function chooseRoot(){
+  let h;try{h=await window.showDirectoryPicker({id:"pitchmap-root",mode:"readwrite"});}catch(e){return;}
+  rootDir=h;await kvSet("root",rootDir);
+  try{await useRoot();}catch(e){folderErr="Couldn't set up the folder: "+e.message;renderFolder();}
+}
+async function reconnectRoot(){
+  if(!rootDir)return chooseRoot();
+  if(await rootDir.requestPermission({mode:"readwrite"})==="granted")await useRoot();
+}
+chooseFolder=chooseRoot;chooseSrc=chooseRoot;
+reconnect=async function(){if(rootDir)return reconnectRoot();if(dir&&await dir.requestPermission({mode:"readwrite"})==="granted"){dirOK=true;await loadFromFolder();}};
+reconnectSrc=async function(){if(rootDir)return reconnectRoot();if(srcDir&&await srcDir.requestPermission({mode:"read"})==="granted"){srcOK=true;await scanSrc();renderSrc();}};
+(async()=>{
+  try{rootDir=await kvGet("root");}catch(e){rootDir=null;}
+  if(!rootDir)return;
+  let ok=false;try{ok=(await rootDir.queryPermission({mode:"readwrite"}))==="granted";}catch(e){}
+  if(ok){try{await useRoot();}catch(e){}}
+  else{ // show both boxes as "needs your OK again"
+    try{srcDir=await rootDir.getDirectoryHandle("Songs");dir=await rootDir.getDirectoryHandle("Saves");}catch(e){srcDir=srcDir||rootDir;dir=dir||rootDir;}
+    srcOK=false;dirOK=false;renderSrc();renderFolder();}
 })();

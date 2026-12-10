@@ -601,7 +601,7 @@ function renderFolder(){
   const add=(html,cls)=>{const d=document.createElement("div");if(cls)d.className=cls;d.textContent=html;box.appendChild(d);return d;};
   const btn=(t,fn)=>{const b=document.createElement("button");b.textContent=t;b.onclick=fn;box.appendChild(b);};
   if(!("showDirectoryPicker" in window)){add("Auto-save needs Chrome on a Mac (opened from a web address, not a file).","warn");return;}
-  if(!dir){add("Not set. Pick a folder in iCloud Drive and every change saves there automatically.");btn("Choose folder…",chooseFolder);return;}
+  if(!dir){add("Not set. Pick your Singing App folder once. Every change then saves into its Saves folder automatically.");btn("Choose folder…",chooseFolder);return;}
   const nm=document.createElement("div");nm.innerHTML="📁 <b></b>";nm.querySelector("b").textContent=dir.name;box.appendChild(nm);
   if(!dirOK){add("Chrome needs your OK again to save here.","warn");btn("Reconnect folder",reconnect);btn("Choose a different folder…",chooseFolder);return;}
   if(folderErr)add(folderErr,"warn");
@@ -749,6 +749,6 @@ render();
 
 /* test hook: open with #test to import test/sample.wav + test/lyrics.txt automatically */
 </script>
-<script src="js/features.js?v=9"></script>
+<script src="js/features.js?v=10"></script>
 </body>
 </html>
