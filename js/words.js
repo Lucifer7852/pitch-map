@@ -36,11 +36,11 @@ async function checkLyrics(sg,quiet){
     const heard=await hearWords(sg,say),r=scoreLyrics(sg,heard);
     sg.lines.forEach(l=>{l.notes=(l.notes||[]).filter(nt=>!(nt.auto&&/^(words|fewer|no singing)/.test(nt.text)));});
     let flagged=0;
-    r.lines.forEach(L=>{if(L.n<3||L.hit/L.n>=0.34)return;
+    r.lines.forEach(L=>{if(!(L.hit===0&&L.n>=4)&&!(L.n>=6&&L.hit/L.n<0.25))return; // only clear misses: the model mishears long held notes
       for(const row of sg.lines){if(!row.ts||!row.ts.length)continue;const last=row.te[row.te.length-1];if(L.t>last+0.3)continue;
         let bi=0;row.ts.forEach((t,i)=>{if(Math.abs(t-L.t-0.3)<Math.abs(row.ts[bi]-L.t-0.3))bi=i;});
         row.notes.push({i:bi,text:"words heard here differ: check",auto:true});flagged++;break;}});
-    sg.lyricCheck={pct:r.pct,flagged,at:Date.now(),v:1};
+    sg.lyricCheck={pct:r.pct,flagged,at:Date.now(),v:2};
     save();if(song===sg){render();say(lyricLine(sg));}
   }catch(e){if(!quiet)say("⚠ Lyrics check: "+(e.message||e));sg.lyricCheckErr=1;}
   lyricBusy[sg.id]=false;
