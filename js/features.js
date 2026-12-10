@@ -281,7 +281,7 @@ function rowX(c,g,t){
   return g.xOf(n-1)+(t-c[n-1])/Math.max(0.15,c[n-1]-c[n-2])*g.step;
 }
 async function backingFor(sg,mode){
-  if(mode==="kar"&&sg.kar){const u=await mediaGetUrl("kar:"+sg.id);if(u)return {url:u,off:sg.kar.offset||0};}
+  if(mode==="kar"&&sg.kar){const u=await mediaGetUrl("kar:"+sg.id);if(u)return {url:u,off:karLagAt(sg.kar,0),kar:sg.kar};}
   if(mode==="orig"||mode==="kar"){let u=audioUrl[sg.id]||await mediaGetUrl("rec:"+sg.id);
     if(!u&&sg.audioFile&&dirOK){try{const ad=await dir.getDirectoryHandle("recordings");u=URL.createObjectURL(await (await ad.getFileHandle(sg.audioFile)).getFile());audioUrl[sg.id]=u;}catch(e){}}
     if(u&&mode==="orig")return {url:u,off:0};}
@@ -299,9 +299,9 @@ async function singSong(startRow){
   const startT=Math.max(bk?-bk.off:0,T[startRow].t0-3);
   let au=null,now;
   if(bk){au=new Audio(bk.url);au.preservesPitch=true;au.playbackRate=speed;au.volume=+document.getElementById("sbVol").value;
-    S.au=au;au.currentTime=Math.max(0,startT+bk.off);
+    S.au=au;au.currentTime=Math.max(0,startT+(bk.kar?karLagAt(bk.kar,startT):bk.off));
     try{await au.play();}catch(e){au=null;}}
-  if(au)now=()=>au.currentTime-bk.off;
+  if(au)now=bk.kar?()=>karSongTime(bk.kar,au.currentTime):()=>au.currentTime-bk.off;
   else{const p0=performance.now();now=()=>startT+(performance.now()-p0)/1000*speed;}
   const anyOct=document.getElementById("octFree").checked;
   let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
@@ -368,13 +368,18 @@ async function addKaraoke(file){
   sg.kar={name:file.name,offset:0,auto:false,dur:kb.duration};
   const ob=await getAudio(sg.id,sg.audioFile);
   if(ob){info.textContent="Lining the karaoke track up with the song…";await new Promise(r=>setTimeout(r,30));
-    const A=onsetEnv(ob,150),B=onsetEnv(kb,170),{lag,z}=bestLag(A,B,2000);
-    sg.kar.offset=+(lag/100).toFixed(2);sg.kar.auto=z>=6;sg.kar.z=+z.toFixed(1);}
+    const ma=monoAt(ob,11025),mb=monoAt(kb,11025),r=karaokeMap(chromaOf(ma.x,ma.sr),chromaOf(mb.x,mb.sr));
+    if(r){sg.kar.offset=r.offset;sg.kar.z=r.z;sg.kar.auto=r.z>=3;sg.kar.v=2;
+      if(r.map)sg.kar.map=r.map; // the karaoke runs a little faster or slower: follow it through the song
+      else{ // same speed: sharpen the timing on the beats, close to the harmony match
+        const A=onsetEnv(ob,150),B=onsetEnv(kb,150+Math.max(0,r.offset)+5),c=Math.round(r.offset*100);let bl=c,bv=-1e18;
+        for(let L=c-25;L<=c+25;L++){let s=0;const i0=Math.max(0,-L),i1=Math.min(A.length,B.length-L);for(let i=i0;i<i1;i++)s+=A[i]*B[i+L];s/=Math.max(1,i1-i0);if(s>bv){bv=s;bl=L;}}
+        sg.kar.offset=+(bl/100).toFixed(2);}}}
   if(sg.audioFile||dirOK){sg.kar.file=sg.id+"-karaoke-"+file.name.replace(/[^\w.\-]+/g,"_");pendingAudio[sg.kar.file]=await file.arrayBuffer();}
   save();render();
   document.getElementById("sbBack").value="kar";
 }
-function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).toFixed(2);song.kar.auto=true;S.nudged=true;
+function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).toFixed(2);song.kar.adj=+((song.kar.adj||0)+d).toFixed(2);song.kar.auto=true;S.nudged=true;
   if(S.au&&S.running){S.au.currentTime=Math.max(0,S.au.currentTime+d);}save();renderActions();renderSingBar();}
 
 /* ---------- extra controls ---------- */
@@ -430,7 +435,7 @@ function renderActions(){
     sel.onchange=async()=>{if(!sel.value)return;try{const k=await (await srcDir.getFileHandle(sel.value)).getFile();await addKaraoke(k);}catch(e){document.getElementById("actMsg").textContent="⚠ "+e.message;}};
     act.appendChild(sel);}
   const m=document.createElement("span");m.className="msg";m.id="actMsg";
-  if(song.kar)m.textContent="Karaoke: "+song.kar.name+(song.kar.auto?" · lined up automatically ("+(song.kar.offset>=0?"+":"")+song.kar.offset+" s)":" · not lined up yet: use the timing buttons while singing");
+  if(song.kar)m.textContent="Karaoke: "+song.kar.name+(song.kar.auto?" · lined up automatically"+(song.kar.map?" (follows its slightly different speed)":""):" · not lined up yet: use the timing buttons while singing");
   act.appendChild(m);
   document.querySelectorAll("#lines .lplay").forEach((pb,li)=>{const b=[...pb.querySelectorAll("button")].find(x=>x.textContent.includes("Sing"));
     if(b){b.textContent="🎤 Sing from here";b.title="Sing from this line to the end of the song";b.onclick=()=>{S.lastRow=li;singSong(li);};}});
