@@ -406,7 +406,7 @@ async function runImport(arrayBuf,title,lyr,fileName){
     const buf=await new OfflineAudioContext(2,1,44100).decodeAudioData(arrayBuf);
     let det=buf;
     if(document.getElementById("imSep").checked){
-      const {separateVocals}=await import("./js/separate.js");
+      const {separateVocals}=await import("./js/separate.js?v=3");
       const voc=await separateVocals(buf,t=>status.textContent=t,p=>prog.firstChild.style.width=(p*100)+"%");
       det=new AudioBuffer({length:voc.length,sampleRate:44100,numberOfChannels:1});det.copyToChannel(voc,0);
     }

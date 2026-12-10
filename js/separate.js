@@ -1,8 +1,8 @@
 // Vocal separation in the browser with HTDemucs (via demucs-web + onnxruntime-web 1.23.2, JSEP build).
 // The model (~170 MB) downloads once from Hugging Face and is kept in Chrome's cache.
 // Tries the graphics chip (WebGPU) first; if that fails, falls back to the CPU (WASM) and remembers it.
-import * as ort from '../vendor/ort/ort.min.mjs';
-import { DemucsProcessor, CONSTANTS } from './demucs/index.js';
+import * as ort from '../vendor/ort/ort.min.mjs?v=3';
+import { DemucsProcessor, CONSTANTS } from './demucs/index.js?v=3';
 
 ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
 // Multi-threading needs cross-origin isolation (provided by coi-serviceworker.js); otherwise one thread.
