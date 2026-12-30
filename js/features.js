@@ -392,7 +392,7 @@ async function singSong(startRow){
   // keep the last attempt of each song, so it can be looked at afterwards
   try{if(rec&&rec.state!=="inactive"){await new Promise(q=>{rec.onstop=q;rec.stop();});if(recCh.length)await kvSet("attrec:"+sg.id,new Blob(recCh,{type:rec.mimeType}));}}catch(e){}
   try{const L=typeof LEAK!=="undefined"?LEAK:{};await kvSet("att:"+sg.id,{at:Date.now(),title:sg.title,mic:typeof micLabel!=="undefined"?micLabel:"",roundTrip:typeof roundTrip==="function"?roundTrip():null,measured:typeof roundTrip==="function"?isFinite(parseFloat(localStorage.getItem("pitchmap.lag."+(micLabel||"default")))):null,
-    octK,recT0:S.recT0,headLag:HL,mode,vol:au?au.volume:null,speed,tol,anyOct,msg:S.msg,rows:S.rowScores,leakK:L.k,floor:L.floor,gated:L.gated,unpitched:L.unpitched,calls:L.calls,late:S.late,rmsP:L.hist?L.hist.slice():null,log:S.log});}catch(e){}
+    octK,recT0:S.recT0,micEvt:typeof micEvt!=="undefined"?micEvt.slice(-15):null,micLost:typeof micLost!=="undefined"?micLost:"",headLag:HL,mode,vol:au?au.volume:null,speed,tol,anyOct,msg:S.msg,rows:S.rowScores,leakK:L.k,floor:L.floor,gated:L.gated,unpitched:L.unpitched,calls:L.calls,late:S.late,rmsP:L.hist?L.hist.slice():null,log:S.log});}catch(e){}
 }
 singLine=function(li){singSong(li);};
 
