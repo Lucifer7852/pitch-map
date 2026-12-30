@@ -1,6 +1,6 @@
 /* Pitch Map: microphone choice, mic delay, speaker leak handling and line timing (for singing without headphones) */
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v);}catch(e){return null;}};
-let micStream=null,micId=null,micLabel="";
+let micStream=null,micId=null,micLabel="",micFell=false;
 const ecOn=()=>LS("pitchmap.ec")!=="0"; // Chrome removes the sound of the speakers from the mic
 getMicFor=async function(){
   const want=(LS("pitchmap.mic")||"")+(ecOn()?"|ec":"");
@@ -8,8 +8,8 @@ getMicFor=async function(){
   const a=ctx();await a.resume();
   if(micStream)micStream.getTracks().forEach(t=>t.stop());
   const base={echoCancellation:ecOn(),noiseSuppression:false,autoGainControl:false},dev=LS("pitchmap.mic")||"";
-  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:dev?{...base,deviceId:{exact:dev}}:base});}
-  catch(e){stream=await navigator.mediaDevices.getUserMedia({audio:base});}
+  let stream;micFell=false;try{stream=await navigator.mediaDevices.getUserMedia({audio:dev?{...base,deviceId:{exact:dev}}:base});}
+  catch(e){stream=await navigator.mediaDevices.getUserMedia({audio:base});micFell=!!dev;}
   const tr=stream.getAudioTracks()[0];micLabel=tr?tr.label:"";micStream=stream;micId=want;
   const src=a.createMediaStreamSource(stream),an=a.createAnalyser();an.fftSize=4096;an.smoothingTimeConstant=0;src.connect(an);
   mic={an,buf:new Float32Array(an.fftSize),sr:a.sampleRate};micEC=ecOn();micLv.length=0;
@@ -28,6 +28,7 @@ function headAdj(){const v=parseFloat(LS("pitchmap.headAdj"));return isFinite(v)
 function headLag(){return outDelay()+headAdj();}         // the moving line shows what you are hearing right now
 function scoreLag(){return roundTrip()+0.045;}            // your voice is compared with the note that was playing when you sang it
 function showLag(){const e=document.getElementById("sbLag");if(!e)return;const sv=parseFloat(LS("pitchmap.lag."+(micLabel||"default"))),cal=isFinite(sv)&&sv>=(wireless()?0.06:0.015)&&sv<=0.4;
+  const lv=document.getElementById("sbLive");if(lv){lv.textContent=micLabel?(micFell?"⚠ The mic you picked would not open. Listening on: ":"Listening on: ")+micLabel:"Mic not open yet";lv.style.color=micFell?"#e5484d":"";}
   e.textContent=micLabel?"mic delay "+roundTrip().toFixed(2)+" s"+(cal?" (measured)":" (estimate)"):"";
   const h=document.getElementById("sbHeadV");if(h){const v=headAdj();h.textContent=v===0?"auto":(v>0?"+":"")+v.toFixed(2)+" s";}}
 function nudgeHead(d){LS("pitchmap.headAdj",String(+(headAdj()+d).toFixed(2)));showLag();}
@@ -100,11 +101,17 @@ livePitch=function(){
   const box=document.createElement("span");box.id="sbMicBox";box.style.cssText="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap";
   box.innerHTML=`<label title="Which microphone listens to you. AirPods work: song from the speakers, voice into the AirPods.">Mic <select id="sbMic" style="max-width:170px"><option value="">Mac's choice</option></select></label>
     <label title="Removes the song coming out of the speakers from what the mic hears, so only your voice is judged. Turn off when you wear headphones."><input type="checkbox" id="sbEc"> Cancel speaker sound</label>
+    <button class="btn" id="sbTest" title="Opens the mic and shows which one is really listening. Tap the mic and watch the bar move.">Test mic</button>
+    <span title="How loud the mic hears right now. Tap or scratch the mic you think is in use: this bar should jump." style="display:inline-block;width:90px;height:10px;border:1px solid var(--line);border-radius:5px;overflow:hidden;vertical-align:middle"><span id="sbLive2" style="display:block;height:100%;width:0;background:#16a34a"></span></span>
+    <span class="sm" id="sbLive">Mic not open yet</span>
     <button class="btn" id="sbCal" title="Plays six short clicks through the speakers and times how long they take to reach this mic. Do it once per microphone.">Measure mic delay</button><span class="sm" id="sbLag"></span>
     <span title="Moves the line that travels across the words a touch earlier or later, if it feels ahead of or behind the music">Line <button id="sbHm">◀</button> <span id="sbHeadV">auto</span> <button id="sbHp">▶</button></span>`;
   const ref=document.getElementById("sbNud");bar.insertBefore(box,ref);
   document.getElementById("sbMic").onchange=e=>{LS("pitchmap.mic",e.target.value);mic=null;getMicFor().catch(()=>{});};
   const ecb=document.getElementById("sbEc");ecb.checked=ecOn();ecb.onchange=()=>{LS("pitchmap.ec",ecb.checked?"1":"0");mic=null;getMicFor().catch(()=>{});};
+  document.getElementById("sbTest").onclick=()=>{mic=null;getMicFor().then(showLag).catch(()=>{const lv=document.getElementById("sbLive");if(lv)lv.textContent="Chrome would not open a mic. Check the mic icon in the address bar.";});};
+  setInterval(()=>{const b=document.getElementById("sbLive2");if(!b||bar.style.display==="none")return;let v=0;if(mic&&micStream&&micStream.active){try{v=(typeof S!=="undefined"&&S.running)?(LEAK.rms||0):micRms();}catch(e){}}
+    b.style.width=Math.min(100,Math.round(Math.sqrt(v)*250))+"%";},80);
   document.getElementById("sbCal").onclick=()=>measureMicDelay();
   document.getElementById("sbHm").onclick=()=>nudgeHead(-0.02);document.getElementById("sbHp").onclick=()=>nudgeHead(0.02);
   fillMics();showLag();})();
