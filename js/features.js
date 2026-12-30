@@ -295,6 +295,7 @@ async function singSong(startRow){
   try{await getMicFor(hp);}catch(e){S.msg="Chrome needs microphone access. Click the mic icon in the address bar to allow it.";renderSingBar(true);return;}
   const speed=+document.getElementById("sbSpeed").value,mode=document.getElementById("sbBack").value;
   const bk=await backingFor(sg,mode);
+  if(typeof leakPrepare==="function")await leakPrepare(sg,bk&&bk.kar?"kar":mode,bk);
   S.running=true;S.stop=false;S.rowScores={};S.msg="Get ready…";renderSingBar(true);
   const startT=Math.max(bk?-bk.off:0,T[startRow].t0-3);
   let au=null,now;
@@ -305,7 +306,7 @@ async function singSong(startRow){
   else{const p0=performance.now();now=()=>startT+(performance.now()-p0)/1000*speed;}
   const anyOct=document.getElementById("octFree").checked;
   let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
-  let acc=[],fr=[],done=0,live=null;const LAT=0.09; // the mic and the pitch finder lag a little behind the music
+  let acc=[],fr=[],done=0,live=null;const LAT=typeof scoreLag==="function"?scoreLag():0.09,HL=typeof headLag==="function"?headLag():0; // the mic and the pitch finder lag a little behind the music
   const tol=+(document.getElementById("sbTol")||{value:1}).value;
   const settle=upto=>{const g=geo[r],ln=sg.lines[r];if(!g||!ln)return;
     for(;done<upto&&done<acc.length;done++){const a=acc[done].slice().sort((x,y)=>x-y);stat.f++;all.f++;
@@ -336,10 +337,11 @@ async function singSong(startRow){
       S.msg="Line "+(r+1)+" of "+T.length;renderSingBar();}
     const g=geo[r],ln=sg.lines[r],R=T[r];
     if(g&&head){
-      const x=Math.max(LEFT-10,Math.min(W-RIGHT,rowX(R.c,g,t)));
+      const x=Math.max(LEFT-10,Math.min(W-RIGHT,rowX(R.c,g,t-HL)));
       head.setAttribute("x1",x);head.setAttribute("x2",x);
       const lead=R.t0-t;label.textContent=lead>0.2?(lead>3.2?"":"Sing in "+Math.ceil(lead/ (1))+"…"):"";
       const tt=t-LAT;
+      if(au&&typeof leakTick==="function")leakTick(au.currentTime,au.volume,tt<R.st[0]-0.5||tt>R.end+0.7);
       if(tt>=R.st[0]-0.12&&tt<=R.end+0.3){
         let i=0;while(i+1<R.st.length&&tt>=R.st[i+1])i++;
         fr[i]++;

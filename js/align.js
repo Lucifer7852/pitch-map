@@ -113,7 +113,7 @@ function splitNote(nn,k,env,hop){
   for(const c of cuts){out.push({t0:p,t1:c*hop,pitch:nn.pitch,split:true});p=c*hop;}out.push({t0:p,t1:nn.t1,pitch:nn.pitch,split:true});
   return out;
 }
-function assignSyl(notes,N,env,hop,w){
+function assignSyl(notes,N,env,hop,w,anc){
   notes=notes.map(x=>({...x}));
   // fewer notes than syllables: split the notes that are longest per syllable
   if(notes.length<N){const k=notes.map(()=>1);let need=N-notes.length;
@@ -125,17 +125,18 @@ function assignSyl(notes,N,env,hop,w){
   const gcost=(a,b,k)=>{let dur=0,c=0;for(let i=a;i<=b;i++){const x=notes[i];dur+=x.t1-x.t0;
       if(i>a){const y=notes[i-1];c+=(x.t0-y.t1)*3+Math.min(x.t1-x.t0,y.t1-y.t0)*Math.min(Math.max(0,Math.abs(x.pitch-y.pitch)-0.8),7)+0.03;}}
     const exp=tot*w[k]/W;const r=Math.log((dur+0.05)/(exp+0.05));
-    return c+r*r*0.25;};
+    let ac=0;if(anc&&anc[k]!=null){const dv=Math.abs(notes[a].t0-anc[k]);ac=Math.min(Math.max(0,dv-0.15),1.2)*1.5;} // the word was heard starting about here
+    return c+r*r*0.25+ac;};
   const INF=1e9,dp=[],bk=[];
   for(let k=0;k<N;k++){dp.push(new Array(M).fill(INF));bk.push(new Array(M).fill(-1));}
   for(let j=0;j<M;j++)dp[0][j]=gcost(0,j,0);
   for(let k=1;k<N;k++)for(let j=k;j<M;j++)for(let i=k;i<=j;i++){const c=dp[k-1][i-1]+gcost(i,j,k);if(c<dp[k][j]){dp[k][j]=c;bk[k][j]=i;}}
   const out=[];let j=M-1;
-  for(let k=N-1;k>=0;k--){const i=k===0?0:bk[k][j];let best=notes[i];for(let q=i;q<=j;q++)if(notes[q].t1-notes[q].t0>best.t1-best.t0)best=notes[q];
+  for(let k=N-1;k>=0;k--){const i=k===0?0:bk[k][j];const wt=x=>(x.t1-x.t0)*(x.loud||0.5);let best=notes[i];for(let q=i;q<=j;q++)if(wt(notes[q])>wt(best))best=notes[q];
     out.unshift({t0:notes[i].t0,t1:notes[j].t1,pitch:best.pitch});j=i-1;}
   return out;
 }
-function alignLines(raw,hop,env,lrc,sylsOfLine,durSec){
+function alignLines(raw,hop,env,lrc,sylsOfLine,durSec,anchors){
   const sm=cleanTrack(raw);let all=notesOf(sm,hop);
   if(env){const s=env.slice().sort((a,b)=>a-b),ref=s[Math.floor(s.length*.95)]||1; // quiet notes are backing singers or leftover instruments
     all.forEach(g=>{let e=0,c=0;for(let i=Math.round(g.t0/hop);i<Math.round(g.t1/hop);i++){e+=env[i]||0;c++;}g.loud=c?e/c/ref:0;});
@@ -149,7 +150,11 @@ function alignLines(raw,hop,env,lrc,sylsOfLine,durSec){
     if(inW.length>1){const ex=[];inW.forEach(g=>{const k=Math.max(1,Math.round((g.t1-g.t0)/0.1));for(let q=0;q<k;q++)ex.push(g.pitch);});const mp=med(ex);
       const keep=inW.filter(g=>Math.abs(g.pitch-mp)<=8.5||g.t1-g.t0>=0.5);if(keep.length)inW=keep;}
     const w=syl.map((_,k)=>k===syl.length-1?1.6:1);let fit;
-    if(inW.length)fit=assignSyl(inW,syl.length,env,hop,w);
+    let anc=null;const wa=anchors&&anchors[i];
+    if(wa){anc=[];const words=L.text.trim().split(/\s+/).filter(Boolean);let k=0;
+      words.forEach((wd,wi)=>{const n=sylsOfLine(wd).length;anc[k]=wa[wi]!=null?wa[wi]:null;for(let q=1;q<n;q++)anc[k+q]=null;k+=n;});
+      if(k!==syl.length)anc=null;}
+    if(inW.length)fit=assignSyl(inW,syl.length,env,hop,w,anc);
     else{const span=Math.min(w1-w0-0.35,syl.length*0.6);fit=syl.map((_,k)=>({t0:w0+0.35+span*k/syl.length,t1:w0+0.35+span*(k+1)/syl.length,pitch:prevPitch,guess:true}));}
     fit.forEach(g=>{if(g.pitch!=null)prevPitch=g.pitch;});
     // cross-check the words against what was actually sung in this stretch
@@ -157,15 +162,27 @@ function alignLines(raw,hop,env,lrc,sylsOfLine,durSec){
     if(!inW.length)weak="no singing found here";
     else if(sung<syl.length*0.09||inW.length<syl.length*0.34)weak="fewer sung notes than words: check";
     res.push({syl,fit,weak});});
-  return {res,offset:d,tune,sm,notes:all};
+  const key=keyOf(all,tune);
+  return {res,offset:d,tune,sm,notes:all,key};
 }
 
+// which key the song is in, from how long each note name is sung (Krumhansl profiles)
+function keyOf(notes,tune){const h=new Array(12).fill(0);for(const g of notes){const pc=((Math.round(g.pitch-tune)%12)+12)%12;h[pc]+=(g.t1-g.t0)*(g.loud||0.5);}
+  const MAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],MIN=[6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+  const corr=(p,r)=>{let mh=0,mp=0;for(let i=0;i<12;i++){mh+=h[i];mp+=p[i];}mh/=12;mp/=12;let a=0,b=0,c=0;for(let i=0;i<12;i++){const x=h[(i+r)%12]-mh,y=p[i]-mp;a+=x*y;b+=x*x;c+=y*y;}return a/Math.sqrt(b*c||1);};
+  let best={r:0,minor:false,s:-2};for(let r=0;r<12;r++)for(const minor of [false,true]){const s=corr(minor?MIN:MAJ,r);if(s>best.s)best={r,minor,s};}
+  best.clear=best.s>0.6;best.scale=(best.minor?[0,2,3,5,7,8,10,11]:[0,2,4,5,7,9,11]).map(x=>(x+best.r)%12);return best;}
+// a note sung between two piano keys goes to the one that belongs to the song's key; a note sung squarely on a key stays
+function snapToKey(p,key){if(p==null)return null;const r=Math.round(p);if(!key||!key.clear||Math.abs(p-r)<0.25)return r;const pc=((r%12)+12)%12;if(key.scale.includes(pc))return r;
+  const o=p>=r?r+1:r-1;return key.scale.includes(((o%12)+12)%12)?o:r;}
+
 /* ---------- wire into the app ---------- */
+let alignAnchors=null;
 let lastRaw=null,lastEnv=null;
 detectPitch=async function(x,sr,onProg){const r=await detectPitch2(x,sr,onProg);lastRaw=r.midi;lastEnv=r.rms;return {midi:r.midi,hopSec:r.hopSec};};
 analyseSynced=function(sm,hop,lrc,durSec){
   const same=lastRaw&&lastRaw.length===sm.length;
-  const A=alignLines(same?lastRaw:sm,hop,same?lastEnv:null,lrc,sylsOfLine,durSec);
+  const A=alignLines(same?lastRaw:sm,hop,same?lastEnv:null,lrc,sylsOfLine,durSec,alignAnchors);
   if(!A.notes.length)throw new Error("No sung notes found. Try a clearer recording.");
   const F={syl:[],p:[],tc:[],ts:[],te:[],trace:[],beats:[],marks:[],notes:[],corr:[],pron:{},timed:true},bounds=[],pitches=[];
   let nWeak=0;
@@ -174,7 +191,7 @@ analyseSynced=function(sm,hop,lrc,durSec){
     fit.forEach((g,k)=>{F.syl.push(syl[k]);pitches.push(g.pitch==null?null:g.pitch-A.tune);F.ts.push(+g.t0.toFixed(3));F.te.push(+g.t1.toFixed(3));F.tc.push(+((g.t0+g.t1)/2).toFixed(3));});});
   const known=pitches.filter(x=>x!=null);
   const base=Math.round(median(known))-5;
-  F.p=pitches.map(x=>x==null?5:Math.round(x)-base);
+  F.p=pitches.map(x=>x==null?5:snapToKey(x,A.key)-base);
   for(let f=0;f<A.sm.length;f+=2)if(A.sm[f]!=null)F.trace.push([+(f*hop).toFixed(3),+(A.sm[f]-A.tune-base).toFixed(2)]);
   return {lines:packRows(F,bounds),base,found:A.notes.length,N:F.syl.length,offset:A.offset,tune:A.tune,weak:nWeak,nLines:A.res.length};
 };
@@ -250,7 +267,8 @@ async function refindNotes(){
   if(!confirm("Find the notes again for “"+sg.title+"”? Dots you fixed by hand in this song will be replaced."))return;
   info.textContent="Finding the notes again…";await new Promise(r=>setTimeout(r,30));
   try{localStorage.setItem("pitchmap.backup.beforeRefind",JSON.stringify(sg));}catch(e){}
-  try{await realign(sg,sg.lrc);save();render();document.getElementById("actMsg").textContent="Done. The dots were found again with the newest method.";}
+  try{if(!sg.heard&&typeof hearWords==="function"){try{sg.heard=await hearWords(sg,t=>{info.textContent=t;});}catch(e){}}
+    await realign(sg,sg.lrc);save();render();document.getElementById("actMsg").textContent="Done. The dots were found again with the newest method.";}
   catch(e){info.textContent="⚠ "+e.message;}
 }
 (function(){const ra0=renderActions;renderActions=function(){ra0.apply(this,arguments);
@@ -275,3 +293,11 @@ livePitch=function(){
     const a=d[tau-1],b=d[tau],c=d[tau+1],den=a-2*b+c,sh=den?0.5*(a-c)/den:0;return 69+12*Math.log2(dsr/(tau+sh)/440);}}
   return null;
 };
+
+/* ---------- use the heard word times when lining words up with notes ---------- */
+function wordAnchors(sg,heard,d){d=d==null?(sg.lrcOffset||0):d;return sg.lrc.map((L,i)=>{const want=L.text.trim().split(/\s+/).filter(Boolean).map(w=>w.toLowerCase().replace(/[^a-z']/g,""));
+  const t0=L.t+d-1.5,t1=(i+1<sg.lrc.length?sg.lrc[i+1].t+d:L.t+d+15)+1.0;const pool=heard.filter(h=>h[1]>=t0&&h[1]<=t1);let p=0;
+  return want.map(w=>{if(!w)return null;for(let k=p;k<Math.min(pool.length,p+4);k++)if(sameWord(pool[k][0],w)){p=k+1;return pool[k][1];}return null;});});}
+const realign0=realign;
+realign=async function(sg,lrc){alignAnchors=null;try{if(sg.heard&&sg.heard.length&&sg.lrc===lrc)alignAnchors=wordAnchors(sg,sg.heard);}catch(e){}
+  try{const r=await realign0(sg,lrc);if(alignAnchors)sg.anch=1;return r;}finally{alignAnchors=null;}};

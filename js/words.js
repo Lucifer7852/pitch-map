@@ -33,7 +33,9 @@ async function checkLyrics(sg,quiet){
   if(lyricBusy[sg.id])return;lyricBusy[sg.id]=true;
   const say=t=>{if(song===sg){const m=document.getElementById("lyrMsg");if(m)m.textContent=t;}};
   try{
-    const heard=await hearWords(sg,say),r=scoreLyrics(sg,heard);
+    const heard=await hearWords(sg,say);sg.heard=heard;
+    if(quiet&&!sg.anch&&typeof realign==="function"){try{say("Placing the dots with the heard words…");await realign(sg,sg.lrc);}catch(e){}} // fresh import: redo the dots now that the word times are known
+    const r=scoreLyrics(sg,heard);
     sg.lines.forEach(l=>{l.notes=(l.notes||[]).filter(nt=>!(nt.auto&&/^(words|fewer|no singing)/.test(nt.text)));});
     let flagged=0;
     r.lines.forEach(L=>{if(!(L.hit===0&&L.n>=4)&&!(L.n>=6&&L.hit/L.n<0.25))return; // only clear misses: the model mishears long held notes
