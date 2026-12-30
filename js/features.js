@@ -306,7 +306,7 @@ async function singSong(startRow){
   else{const p0=performance.now();now=()=>startT+(performance.now()-p0)/1000*speed;}
   const anyOct=false;
   let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
-  let done=0,live=null,hl=[],smp=[],rowRes=[],dg=null,trG=null,trQ=[],trLast=null,bx=[],tx=null;S.log=[];S.late=[];
+  let done=0,live=null,hl=[],smp=[],rowRes=[],dg=null,trG=null,trQ=[],trLast=null,bx=[],tx=null,tip=null,tipL=null;S.log=[];S.late=[];
   // A delay that is the same on every line comes from the setup (mic, speakers), not from the singer: it is learned and taken out, and remembered for this mic.
   const autoKey="pitchmap.auto."+(typeof micLabel!=="undefined"?micLabel:"");let latAdj=0;try{const v=parseFloat(localStorage.getItem(autoKey));if(isFinite(v))latAdj=Math.max(-0.2,Math.min(0.6,v));}catch(e){}
   S.autoLag=latAdj;const lateAll=[];
@@ -351,7 +351,7 @@ async function singSong(startRow){
         else if(S.late.length>6)S.late.shift();}
       rowRes.forEach((e,k)=>{stat.f++;all.f++;if(e){all.h=(all.h||0)+1;if(!e.unsure){stat.v++;all.v++;if(Math.abs(e.d)<=tol){stat.on++;all.on++;}}}S.log.push([r,k,e?+e.d.toFixed(2):null,e?e.n:0,e&&e.unsure?1:0,e?+e.dev.toFixed(2):null]);});
       if(stat.v>=Math.max(2,stat.f*0.3))S.rowScores[r]=Math.round(100*stat.on/stat.v);}
-    if(head){head.remove();head=null;}if(label){label.remove();label=null;}};
+    if(head){head.remove();head=null;}if(tip){tip.remove();tipL.remove();tip=null;tipL=null;}if(label){label.remove();label=null;}};
   while(!S.stop){
     const t=now();
     if(t>T[T.length-1].end+0.6||(au&&au.ended))break;
@@ -380,6 +380,7 @@ async function singSong(startRow){
           const o=el("text",{x:x1,y:ty,"text-anchor":"start",class:"syl","font-size":14,"clip-path":"url(#"+id+")",style:"fill:#2563eb;pointer-events:none"},layer);o.textContent=w;
           hl[i]={rc,w:bb.width+2,s:s0,e:Math.max(e0,s0+0.12),p:-1};});
         trG=el("g",{},layer);dg=el("g",{},layer);
+        tipL=el("line",{"stroke-width":3,"stroke-linecap":"round",visibility:"hidden"},layer);tip=el("circle",{r:5,stroke:"#fff","stroke-width":1.5,visibility:"hidden"},layer);
         head=el("line",{y1:LYR+12,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:.75},layer);
         label=el("text",{x:LEFT,y:16,"font-size":13,"font-weight":700,fill:"var(--dot)"},layer);
         g.svg.parentElement.scrollIntoView({behavior:"smooth",block:"center"});}
@@ -389,9 +390,11 @@ async function singSong(startRow){
       const x=Math.max(LEFT-8,Math.min(W-RIGHT,tx?tx(t-HL):LEFT));
       for(const h of hl){if(!h)continue;const pr=Math.max(0,Math.min(1,(t-HL-h.s)/(h.e-h.s)));if(pr!==h.p){h.p=pr;h.rc.setAttribute("width",(h.w*pr).toFixed(1));}}
       if(typeof LEAK!=="undefined"){const lv=document.getElementById("sbLvlIn");if(lv)lv.style.width=Math.min(100,Math.round((LEAK.rms||0)*900))+"%";}
-      head.setAttribute("x1",x);head.setAttribute("x2",x);
+
       const lead=R.t0-t;label.textContent=lead>0.2?(lead>3.2?"":"Sing in "+Math.ceil(lead/ (1))+"…"):"";
-      const tt=t-LAT-latAdj;S.tt=tt;if(rec&&rec.state==="inactive"&&S.recT0==null){try{rec.start(1000);S.recT0=t;}catch(e){rec=null;}}
+      const tt=t-LAT-latAdj;S.tt=tt;
+      // the moving line marks the newest sound from the mic (not where the song is): the voice line always runs right up to it
+      const hx=Math.max(LEFT-8,Math.min(W-RIGHT,tx?tx(tt):LEFT));head.setAttribute("x1",hx);head.setAttribute("x2",hx);let tipOn=false;if(rec&&rec.state==="inactive"&&S.recT0==null){try{rec.start(1000);S.recT0=t;}catch(e){rec=null;}}
       const resting=tt<R.st[0]-0.5||tt>R.end+0.7;
       if(typeof leakTick==="function")leakTick(au?au.currentTime:null,au?au.volume:0,resting);
       if(tt>=R.st[0]-0.45&&tt<=R.end+0.75){ // listen a little before and after the line too, for words sung early or late
@@ -408,7 +411,13 @@ async function singSong(startRow){
                 el("line",{x1:trLast[2],y1:trLast[3],x2:px,y2:py,stroke:!inWord?"#64748b":ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d","stroke-width":3,"stroke-linecap":"round"},trG);}
               trLast=[pt,md,px,py];}
             else trLast=null;}
+          // the tip: from the last steady point straight to this very reading, with a dot on the moving line at the exact pitch right now
+          {const rel=m-sg.baseMidi;if(trLast&&tt-trLast[0]<=0.12&&Math.abs(m-trLast[1])<=2.5&&rel>=g.lo-0.5&&rel<=g.hi+0.5&&tip){const py=g.yOf(rel);let j=0;while(j+1<R.st.length&&tt>=R.st[j+1])j++;
+            const ad=Math.abs(rel-shown(ln,j)),col=(tt<R.st[0]||tt>R.end)?"#64748b":ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d";
+            tipL.setAttribute("x1",trLast[2]);tipL.setAttribute("y1",trLast[3]);tipL.setAttribute("x2",hx);tipL.setAttribute("y2",py);tipL.setAttribute("stroke",col);
+            tip.setAttribute("cx",hx);tip.setAttribute("cy",py);tip.setAttribute("fill",col);tipOn=true;}}
         }
+        if(tip){tip.setAttribute("visibility",tipOn?"visible":"hidden");tipL.setAttribute("visibility",tipOn?"visible":"hidden");}
         let k=done;while(k<R.st.length&&tt>=winOf(R,k)[1]+0.3)k++;if(k>done)settle(k); // a word is settled a moment after it ends, so a late start still counts
       }
     }
