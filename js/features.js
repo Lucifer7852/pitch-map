@@ -331,7 +331,7 @@ async function singSong(startRow){
     if(rowRes.late)el("text",{x:W-RIGHT,y:g.H-6,"text-anchor":"end","font-size":11,fill:"#64748b"},dg).textContent="you were about "+Math.abs(rowRes.late).toFixed(1)+" s "+(rowRes.late>0?"late":"early")+" on this line";};
   const settle=upto=>{const n=sg.lines[r]?sg.lines[r].syl.length:0;let ch=false;for(;done<upto&&done<n;done++){rowRes[done]=evalSyl(r,done,0);ch=true;}if(ch)drawRow();};
   document.querySelectorAll(".singlayer").forEach(e=>e.remove());
-  const finishRow=()=>{if(r>=0&&stat&&sg.lines[r]){const n=sg.lines[r].syl.length;
+  const finishRow=()=>{if(r>=0&&stat&&sg.lines[r]){let n=sg.lines[r].syl.length;if(S.stop&&T[r]){n=T[r].st.filter(s=>s<(S.tt||0)-0.4).length;} // stopped part-way: only the words that had come up count
       // the whole line is in: see if the singer ran early or late as a whole, and judge the line at their own timing
       const score=dl=>{const res=[];let sc=0;for(let k=0;k<n;k++){const e=evalSyl(r,k,dl);res.push(e);if(e)sc+=Math.abs(e.d)<=tol?1:0.3;}return {res,sc:sc-Math.abs(dl)*0.8};};
       let best=score(0),bdl=0;const base=best.sc;for(let dl=-0.3;dl<=0.601;dl+=0.05){if(Math.abs(dl)<0.01)continue;const q=score(dl);if(q.sc>best.sc){best=q;bdl=dl;}}
@@ -365,7 +365,7 @@ async function singSong(startRow){
       if(typeof LEAK!=="undefined"){const lv=document.getElementById("sbLvlIn");if(lv)lv.style.width=Math.min(100,Math.round((LEAK.rms||0)*900))+"%";}
       head.setAttribute("x1",x);head.setAttribute("x2",x);
       const lead=R.t0-t;label.textContent=lead>0.2?(lead>3.2?"":"Sing in "+Math.ceil(lead/ (1))+"…"):"";
-      const tt=t-LAT;
+      const tt=t-LAT;S.tt=tt;
       const resting=tt<R.st[0]-0.5||tt>R.end+0.7;
       if(typeof leakTick==="function")leakTick(au?au.currentTime:null,au?au.volume:0,resting);
       if(tt>=R.st[0]-0.45&&tt<=R.end+0.75){ // listen a little before and after the line too, for words sung early or late

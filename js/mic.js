@@ -1,7 +1,7 @@
 /* Pitch Map: microphone choice, mic delay, speaker leak handling and line timing (for singing without headphones) */
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v);}catch(e){return null;}};
 let micStream=null,micId=null,micLabel="";
-const ecOn=()=>LS("pitchmap.ec")==="1"; // Chrome removes the sound of the speakers from the mic
+const ecOn=()=>LS("pitchmap.ec")!=="0"; // Chrome removes the sound of the speakers from the mic
 getMicFor=async function(){
   const want=(LS("pitchmap.mic")||"")+(ecOn()?"|ec":"");
   if(mic&&micId===want&&micStream&&micStream.active)return mic;
