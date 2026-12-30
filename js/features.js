@@ -306,22 +306,39 @@ async function singSong(startRow){
   else{const p0=performance.now();now=()=>startT+(performance.now()-p0)/1000*speed;}
   const anyOct=document.getElementById("octFree").checked;
   let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
-  let acc=[],fr=[],done=0,live=null;const LAT=typeof scoreLag==="function"?scoreLag():0.09,HL=typeof headLag==="function"?headLag():0; // the mic and the pitch finder lag a little behind the music
+  let done=0,live=null,hl=[],smp=[],rowRes=[],dg=null;S.log=[];S.late=[];
+  const LAT=typeof scoreLag==="function"?scoreLag():0.09,HL=typeof headLag==="function"?headLag():0;
   const tol=+(document.getElementById("sbTol")||{value:1}).value;
-  const settle=upto=>{const g=geo[r],ln=sg.lines[r];if(!g||!ln)return;
-    for(;done<upto&&done<acc.length;done++){const a=acc[done].slice().sort((x,y)=>x-y);stat.f++;all.f++;
-      const x=g.xOf(done);
-      if(a.length>=3&&a.length>=0.18*fr[done]){ // heard: one dot for this word, at the pitch you sang
-        const d=a[Math.floor(a.length/2)],ad=Math.abs(d),col=ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d";
-        const y=g.yOf(shown(ln,done)+Math.max(-9,Math.min(9,d)));
-        if(prev)el("line",{x1:prev.x,y1:prev.y,x2:x,y2:y,stroke:"#475569","stroke-width":2,"stroke-linecap":"round",opacity:.7},layer);
-        const c=el("circle",{cx:x,cy:y,r:6.5,fill:col,stroke:"#fff","stroke-width":2},layer);
-        const tip=el("title",{},c);tip.textContent=ad<=tol?"On the note":(d>0?"About "+ad.toFixed(1)+" notes too high":"About "+ad.toFixed(1)+" notes too low");
-        prev={x,y};stat.v++;all.v++;if(ad<=tol){stat.on++;all.on++;}
-      }else{el("circle",{cx:x,cy:g.H-12,r:3.5,fill:"none",stroke:"#94a3b8","stroke-width":1.5},layer);prev=null;} // not heard: small grey ring, not counted as wrong
-    }};
+  const fold=d=>anyOct?((d%12)+18)%12-6:d;
+  const winOf=(R,k)=>[R.st[k],k+1<R.st.length?R.st[k+1]:R.end+0.3];
+  // What did the mic hear for word k of row rr? dl = how late (+) or early (-) the singer is running.
+  // "Heard" is judged apart from "in tune": a word sung a little early, late or short still counts, at the pitch it was sung.
+  const evalSyl=(rr,k,dl)=>{const R=T[rr],ln=sg.lines[rr],[s,e]=winOf(R,k),tg=sg.baseMidi+shown(ln,k);
+    const tp=k>0?sg.baseMidi+shown(ln,k-1):null,tn=k+1<R.st.length?sg.baseMidi+shown(ln,k+1):null,core=[],near=[];
+    for(const q of smp){const u=q[0]-dl;if(u<s-0.25)continue;if(u>e+0.3)break;const dd=fold(q[1]-tg);
+      if(u>=s&&u<=e)core.push(dd);
+      else{const nb=u<s?tp:tn;if(nb==null||Math.abs(dd)+0.5<Math.abs(fold(q[1]-nb)))near.push(dd);}} // outside the word's own time: only if it fits this word better than its neighbour
+    const pick=a=>{a.sort((x,y)=>x-y);return a[Math.floor(a.length/2)];};
+    if(core.length>=Math.max(4,(e-s)*60*0.15))return {d:pick(core),n:core.length};
+    const both=core.concat(near);return near.length>=3&&both.length>=5?{d:pick(both),n:both.length,off:true}:null;};
+  const drawRow=()=>{const g=geo[r],ln=sg.lines[r];if(!g||!ln||!dg)return;while(dg.firstChild)dg.removeChild(dg.firstChild);let pv=null;
+    rowRes.forEach((res,k)=>{if(res===undefined)return;const x=g.xOf(k);
+      if(res){const dv=res.d,ad=Math.abs(dv),col=ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d",y=g.yOf(shown(ln,k)+Math.max(-9,Math.min(9,dv)));
+        if(pv)el("line",{x1:pv.x,y1:pv.y,x2:x,y2:y,stroke:"#475569","stroke-width":2,"stroke-linecap":"round",opacity:.7},dg);
+        const c=el("circle",{cx:x,cy:y,r:6.5,fill:col,stroke:"#fff","stroke-width":2},dg);
+        el("title",{},c).textContent=(ad<=tol?"On the note":(dv>0?"About "+ad.toFixed(1)+" notes too high":"About "+ad.toFixed(1)+" notes too low"))+(res.off?" (sung a little off the beat)":"");pv={x,y};}
+      else{el("circle",{cx:x,cy:g.H-12,r:3.5,fill:"none",stroke:"#94a3b8","stroke-width":1.5},dg);pv=null;}});
+    if(rowRes.late)el("text",{x:W-RIGHT,y:g.H-6,"text-anchor":"end","font-size":11,fill:"#64748b"},dg).textContent="you were about "+Math.abs(rowRes.late).toFixed(1)+" s "+(rowRes.late>0?"late":"early")+" on this line";};
+  const settle=upto=>{const n=sg.lines[r]?sg.lines[r].syl.length:0;let ch=false;for(;done<upto&&done<n;done++){rowRes[done]=evalSyl(r,done,0);ch=true;}if(ch)drawRow();};
   document.querySelectorAll(".singlayer").forEach(e=>e.remove());
-  const finishRow=()=>{if(r>=0&&stat){settle(acc.length);if(stat.v>=Math.max(2,stat.f*0.3))S.rowScores[r]=Math.round(100*stat.on/stat.v);}
+  const finishRow=()=>{if(r>=0&&stat&&sg.lines[r]){const n=sg.lines[r].syl.length;
+      // the whole line is in: see if the singer ran early or late as a whole, and judge the line at their own timing
+      const score=dl=>{const res=[];let sc=0;for(let k=0;k<n;k++){const e=evalSyl(r,k,dl);res.push(e);if(e)sc+=Math.abs(e.d)<=tol?1:0.3;}return {res,sc:sc-Math.abs(dl)*0.8};};
+      let best=score(0),bdl=0;const base=best.sc;for(let dl=-0.3;dl<=0.601;dl+=0.05){if(Math.abs(dl)<0.01)continue;const q=score(dl);if(q.sc>best.sc){best=q;bdl=dl;}}
+      if(best.sc<base+1){best=score(0);bdl=0;}
+      rowRes=best.res;if(Math.abs(bdl)>=0.15)rowRes.late=+bdl.toFixed(2);if(bdl)S.late.push(+bdl.toFixed(2));done=n;drawRow();
+      rowRes.forEach((e,k)=>{stat.f++;all.f++;if(e){stat.v++;all.v++;if(Math.abs(e.d)<=tol){stat.on++;all.on++;}}S.log.push([r,k,e?+e.d.toFixed(2):null,e?e.n:0,e&&e.off?1:0]);});
+      if(stat.v>=Math.max(2,stat.f*0.3))S.rowScores[r]=Math.round(100*stat.on/stat.v);}
     if(live){live.remove();live=null;}
     if(head){head.remove();head=null;}if(label){label.remove();label=null;}};
   while(!S.stop){
@@ -329,36 +346,47 @@ async function singSong(startRow){
     if(t>T[T.length-1].end+0.6||(au&&au.ended))break;
     if(S.nudged){S.nudged=false;if(au&&sg.kar){bk.off=sg.kar.offset;}}
     let nr=r<0?startRow:r;while(nr+1<T.length&&t>=T[nr+1].t0-Math.min(1.2,Math.max(0.3,(T[nr+1].t0-T[nr].end)/2)))nr++;
-    if(nr!==r){finishRow();r=nr;const g=geo[r];stat={on:0,v:0,f:0};prev=null;acc=sg.lines[r].syl.map(()=>[]);fr=sg.lines[r].syl.map(()=>0);done=0;
-      if(g){layer=el("g",{class:"singlayer"},g.svg);
-        head=el("line",{y1:LYR-14,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:.55},layer);
+    if(nr!==r){finishRow();r=nr;const g=geo[r];stat={on:0,v:0,f:0};prev=null;rowRes=[];done=0;dg=null;
+      if(g){layer=el("g",{class:"singlayer"},g.svg);dg=el("g",{},layer);
+        head=el("line",{y1:LYR-14,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:0},layer);
+        // words light up as they are sung: each word fills from left to right over the time its note lasts, and waits where the singer waits
+        hl=[];const lnr=sg.lines[r];g.svg.querySelectorAll("text.syl").forEach(tx=>{const i=+tx.getAttribute("data-i");let bb;try{bb=tx.getBBox();}catch(e){return;}
+          const id="hl"+r+"_"+i+"_"+Date.now()%100000,cp=el("clipPath",{id},layer),rc=el("rect",{x:bb.x-1,y:bb.y-3,width:0,height:bb.height+6},cp);
+          const o=el("text",{x:tx.getAttribute("x"),y:tx.getAttribute("y"),"text-anchor":"middle",class:"syl","clip-path":"url(#"+id+")",style:"fill:#2563eb;pointer-events:none"},layer);o.textContent=tx.textContent;
+          const s0=(lnr.ts&&lnr.ts[i]!=null)?lnr.ts[i]:T[r].st[i],e0=(lnr.te&&lnr.te[i]!=null)?lnr.te[i]:(T[r].st[i+1]!=null?T[r].st[i+1]:T[r].end);
+          hl[i]={rc,w:bb.width+2,s:s0,e:Math.max(e0,s0+0.12),p:-1};});
         label=el("text",{x:g.xOf(0)-g.step/2,y:LYR-24,"font-size":13,"font-weight":700,fill:"var(--dot)"},layer);
         g.svg.parentElement.scrollIntoView({behavior:"smooth",block:"center"});}
       S.msg="Line "+(r+1)+" of "+T.length;renderSingBar();}
     const g=geo[r],ln=sg.lines[r],R=T[r];
     if(g&&head){
       const x=Math.max(LEFT-10,Math.min(W-RIGHT,rowX(R.c,g,t-HL)));
+      for(const h of hl){if(!h)continue;const pr=Math.max(0,Math.min(1,(t-HL-h.s)/(h.e-h.s)));if(pr!==h.p){h.p=pr;h.rc.setAttribute("width",(h.w*pr).toFixed(1));}}
+      if(typeof LEAK!=="undefined"){const lv=document.getElementById("sbLvlIn");if(lv)lv.style.width=Math.min(100,Math.round((LEAK.rms||0)*900))+"%";}
       head.setAttribute("x1",x);head.setAttribute("x2",x);
       const lead=R.t0-t;label.textContent=lead>0.2?(lead>3.2?"":"Sing in "+Math.ceil(lead/ (1))+"…"):"";
       const tt=t-LAT;
-      if(au&&typeof leakTick==="function")leakTick(au.currentTime,au.volume,tt<R.st[0]-0.5||tt>R.end+0.7);
-      if(tt>=R.st[0]-0.12&&tt<=R.end+0.3){
-        let i=0;while(i+1<R.st.length&&tt>=R.st[i+1])i++;
-        fr[i]++;
-        const m=livePitch(),target=sg.baseMidi+shown(ln,i);
-        if(m!=null){let diff=m-target;if(anyOct)diff=((diff%12)+18)%12-6;acc[i].push(diff);
+      const resting=tt<R.st[0]-0.5||tt>R.end+0.7;
+      if(typeof leakTick==="function")leakTick(au?au.currentTime:null,au?au.volume:0,resting);
+      if(tt>=R.st[0]-0.45&&tt<=R.end+0.75){ // listen a little before and after the line too, for words sung early or late
+        const m=livePitch();
+        if(m!=null){smp.push([tt,m]);if(smp.length>3000)smp.splice(0,1000);
+          let i=0;while(i+1<R.st.length&&tt>=R.st[i+1])i++;const diff=fold(m-(sg.baseMidi+shown(ln,i)));
           if(!live)live=el("circle",{r:5,fill:"none",stroke:"var(--ink)","stroke-width":2,opacity:.6},layer);
           live.setAttribute("cx",x);live.setAttribute("cy",g.yOf(shown(ln,i)+Math.max(-9,Math.min(9,diff))));live.setAttribute("visibility","visible");
         }else if(live)live.setAttribute("visibility","hidden");
-        if(i>done&&tt>=R.st[i]+0.12)settle(i); // the word before is finished: place its dot
-      }else if(tt>R.end+0.3)settle(acc.length);
+        let k=done;while(k<R.st.length&&tt>=winOf(R,k)[1]+0.3)k++;if(k>done)settle(k); // a word is settled a moment after it ends, so a late start still counts
+      }
     }
     await new Promise(q=>requestAnimationFrame(q));
   }
   finishRow();if(au){au.pause();}S.au=null;
   const total=all.v>=3?Math.round(100*all.on/all.v):null;
-  S.msg=total==null?(all.f>5?"I could not hear you. Sing closer to the mic, or check Chrome is using the right microphone.":"Stopped"):(S.stop?"Stopped. ":"Done! ")+total+"% of your notes on pitch · heard "+all.v+" of "+all.f+" words";
+  S.msg=total==null?(all.f>5?"I could not hear you. Sing closer to the mic, or check Chrome is using the right microphone.":"Stopped"):(S.stop?"Stopped. ":"Done! ")+total+"% of your notes on pitch · heard "+all.v+" of "+all.f+" words"+(S.late.length>=2?(()=>{const m=S.late.slice().sort((x,y)=>x-y)[Math.floor(S.late.length/2)];return Math.abs(m)>=0.15?" · you ran about "+Math.abs(m).toFixed(1)+" s "+(m>0?"late":"early"):"";})():"");
   S.running=false;S.stop=false;renderSingBar();
+  // keep the last attempt of each song, so it can be looked at afterwards
+  try{const L=typeof LEAK!=="undefined"?LEAK:{};await kvSet("att:"+sg.id,{at:Date.now(),title:sg.title,mic:typeof micLabel!=="undefined"?micLabel:"",roundTrip:typeof roundTrip==="function"?roundTrip():null,measured:typeof roundTrip==="function"?isFinite(parseFloat(localStorage.getItem("pitchmap.lag."+(micLabel||"default")))):null,
+    headLag:HL,mode,vol:au?au.volume:null,speed,tol,anyOct,msg:S.msg,rows:S.rowScores,leakK:L.k,floor:L.floor,gated:L.gated,unpitched:L.unpitched,calls:L.calls,late:S.late,rmsP:L.hist?L.hist.slice():null,log:S.log});}catch(e){}
 }
 singLine=function(li){singSong(li);};
 
@@ -422,6 +450,7 @@ function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).to
     <label>Speed <select id="sbSpeed"><option value="1">100%</option><option value="0.9">90%</option><option value="0.8">80%</option><option value="0.7">70%</option></select></label>
     <label title="With headphones the mic hears only you, which gives the most accurate check"><input type="checkbox" id="sbHead"> I'm wearing headphones</label>
     <label title="How close to the note you must be for a green dot">Strictness <select id="sbTol"><option value="1.5">Relaxed</option><option value="1" selected>Normal</option><option value="0.6">Strict</option></select></label>
+    <span title="How loud the mic hears you right now" style="display:inline-block;width:46px;height:8px;border:1px solid var(--line);border-radius:4px;overflow:hidden;vertical-align:middle"><span id="sbLvlIn" style="display:block;height:100%;width:0;background:#16a34a"></span></span>
     <span class="nud" id="sbNud"></span>
     <span id="sbRows"></span>
     <button class="bx" id="sbClose" title="Close">✕</button>`;
