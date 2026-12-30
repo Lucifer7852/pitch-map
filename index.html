@@ -212,7 +212,6 @@ function render(){
     // each word's note as a block in its row, with a soft band showing what still counts as on the note (follows Strictness)
     {const tolEl=document.getElementById("sbTol"),tol=tolEl?+tolEl.value:1;
       ln.p.forEach((_,i)=>{const s=shown(ln,i),x=xOf(i)-step*0.42,w=step*0.84;
-        el("rect",{x,y:yOf(s+tol),width:w,height:2*tol*ST,rx:4,fill:"var(--dot)",opacity:.13},svg);
         el("rect",{x,y:yOf(s)-ST/2,width:w,height:ST,rx:3,fill:"var(--dot)",opacity:.38},svg);});}
     const p0=shown(ln,0), sb=el("g",{},svg);
     el("rect",{x:0,y:yOf(p0)-11,width:58,height:22,rx:11,fill:"#fff",stroke:"var(--corr)"},sb);
@@ -248,7 +247,6 @@ function render(){
       el("title",{},g).textContent="Note (click to remove in Note mode)";
       g.addEventListener("click",()=>{if(tool==="note"){ln.notes.splice(ni,1);save();render();}});
     });
-    el("polyline",{points:ln.p.map((_,i)=>`${xOf(i)},${yOf(shown(ln,i))}`).join(" "),fill:"none",stroke:"var(--contour)","stroke-width":1.5,"stroke-linejoin":"round",opacity:.5},svg);
     ln.syl.forEach((s,i)=>{
       const t=el("text",{x:xOf(i),y:LYR,"text-anchor":"middle",class:"syl","data-i":i},svg);t.textContent=s;
       t.addEventListener("mousedown",()=>{if(tool==="mark"||tool==="loop"){drag={li,a:i,b:i};hl(svg,drag);}});
@@ -756,7 +754,7 @@ render();
 
 /* test hook: open with #test to import test/sample.wav + test/lyrics.txt automatically */
 </script>
-<script src="js/features.js?v=23"></script>
+<script src="js/features.js?v=24"></script>
 <script src="js/align.js?v=4"></script>
 <script src="js/words.js?v=3"></script>
 <script src="js/mic.js?v=6"></script>
