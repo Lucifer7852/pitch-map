@@ -306,7 +306,7 @@ async function singSong(startRow){
   else{const p0=performance.now();now=()=>startT+(performance.now()-p0)/1000*speed;}
   const anyOct=false;
   let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
-  let done=0,live=null,hl=[],smp=[],rowRes=[],dg=null;S.log=[];S.late=[];
+  let done=0,live=null,hl=[],smp=[],rowRes=[],dg=null,trP=null,trD="",trQ=[],trLast=null;S.log=[];S.late=[];
   let rec=null;const recCh=[];S.recT0=null; // keep the sound of this attempt (on this computer only) so a wrong judgement can be checked afterwards
   try{if(typeof micStream!=="undefined"&&micStream&&micStream.active&&window.MediaRecorder){rec=new MediaRecorder(micStream,{audioBitsPerSecond:64000});rec.ondataavailable=e=>{if(e.data&&e.data.size)recCh.push(e.data);};}}catch(e){rec=null;}
   const LAT=typeof scoreLag==="function"?scoreLag():0.09,HL=typeof headLag==="function"?headLag():0;
@@ -324,13 +324,15 @@ async function singSong(startRow){
     if(core.length<3)return null;core.sort((x,y)=>x-y);const d=core[Math.floor(core.length/2)];let dev=0;for(const v of core)dev+=Math.abs(v-d);dev/=core.length;
     const need=Math.max(4,(e-s)*60*0.15);
     return {d,n:core.length,dev,unsure:core.length<need||dev>1.3};}; // too little sound, or the pitch wandered too much to call: shown as "not sure", never as right
-  const drawRow=()=>{const g=geo[r],ln=sg.lines[r];if(!g||!ln||!dg)return;while(dg.firstChild)dg.removeChild(dg.firstChild);let pv=null;
-    rowRes.forEach((res,k)=>{if(res===undefined)return;const x=g.xOf(k);
-      if(res){const dv=res.d,ad=Math.abs(dv),col=res.unsure?"#cbd5e1":ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d",y=g.yOf(shown(ln,k)+Math.max(-9,Math.min(9,dv)));
-        if(pv)el("line",{x1:pv.x,y1:pv.y,x2:x,y2:y,stroke:"#475569","stroke-width":2,"stroke-linecap":"round",opacity:.7},dg);
-        const c=el("circle",{cx:x,cy:y,r:6.5,fill:col,stroke:"#fff","stroke-width":2},dg);
-        el("title",{},c).textContent=res.unsure?"Not sure: too short or too wobbly to judge, so it is not counted":(ad<=tol?"On the note":(dv>0?"About "+ad.toFixed(1)+" notes too high":"About "+ad.toFixed(1)+" notes too low"));pv={x,y};}
-      else{el("circle",{cx:x,cy:g.H-12,r:3.5,fill:"none",stroke:"#94a3b8","stroke-width":1.5},dg);pv=null;}});
+  // What was sung, one block per word in the row of the note that was sung, coloured by how close it was. A white tick marks the exact pitch inside the block.
+  const drawRow=()=>{const g=geo[r],ln=sg.lines[r];if(!g||!ln||!dg)return;while(dg.firstChild)dg.removeChild(dg.firstChild);
+    rowRes.forEach((res,k)=>{if(res===undefined)return;const x=g.xOf(k),w=g.step*0.6;
+      if(res){const dv=res.d,ad=Math.abs(dv),col=res.unsure?"#94a3b8":ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d";
+        const sung=Math.max(g.lo,Math.min(g.hi,shown(ln,k)+dv)),row=Math.round(sung);
+        const c=el("rect",{x:x-w/2,y:g.yOf(row)-ST/2,width:w,height:ST,rx:3,fill:col,opacity:res.unsure?.55:.9,stroke:"#fff","stroke-width":1},dg);
+        el("line",{x1:x-w/2+2,x2:x+w/2-2,y1:g.yOf(sung),y2:g.yOf(sung),stroke:"#fff","stroke-width":1.5},dg);
+        el("title",{},c).textContent=res.unsure?"Not sure: too short or too wobbly to judge, so it is not counted":(ad<=tol?"On the note":(dv>0?"About "+ad.toFixed(1)+" notes too high":"About "+ad.toFixed(1)+" notes too low"));}
+      else el("circle",{cx:x,cy:g.H-12,r:3.5,fill:"none",stroke:"#94a3b8","stroke-width":1.5},dg);});
     if(rowRes.late)el("text",{x:W-RIGHT,y:g.H-6,"text-anchor":"end","font-size":11,fill:"#64748b"},dg).textContent="you were about "+Math.abs(rowRes.late).toFixed(1)+" s "+(rowRes.late>0?"late":"early")+" on this line";};
   const settle=upto=>{const n=sg.lines[r]?sg.lines[r].syl.length:0;let ch=false;for(;done<upto&&done<n;done++){rowRes[done]=evalSyl(r,done,0);ch=true;}if(ch)drawRow();};
   document.querySelectorAll(".singlayer").forEach(e=>e.remove());
@@ -344,14 +346,13 @@ async function singSong(startRow){
       rowRes=best.res;if(Math.abs(bdl)>=0.15)rowRes.late=+bdl.toFixed(2);if(bdl)S.late.push(+bdl.toFixed(2));done=n;drawRow();
       rowRes.forEach((e,k)=>{stat.f++;all.f++;if(e){all.h=(all.h||0)+1;if(!e.unsure){stat.v++;all.v++;if(Math.abs(e.d)<=tol){stat.on++;all.on++;}}}S.log.push([r,k,e?+e.d.toFixed(2):null,e?e.n:0,e&&e.unsure?1:0,e?+e.dev.toFixed(2):null]);});
       if(stat.v>=Math.max(2,stat.f*0.3))S.rowScores[r]=Math.round(100*stat.on/stat.v);}
-    if(live){live.remove();live=null;}
     if(head){head.remove();head=null;}if(label){label.remove();label=null;}};
   while(!S.stop){
     const t=now();
     if(t>T[T.length-1].end+0.6||(au&&au.ended))break;
     if(S.nudged){S.nudged=false;if(au&&sg.kar){bk.off=sg.kar.offset;}}
     let nr=r<0?startRow:r;while(nr+1<T.length&&t>=T[nr+1].t0-Math.min(1.2,Math.max(0.3,(T[nr+1].t0-T[nr].end)/2)))nr++;
-    if(nr!==r){finishRow();r=nr;const g=geo[r];stat={on:0,v:0,f:0};prev=null;rowRes=[];done=0;dg=null;
+    if(nr!==r){finishRow();r=nr;const g=geo[r];stat={on:0,v:0,f:0};prev=null;rowRes=[];done=0;dg=null;trP=null;trD="";trQ=[];trLast=null;
       if(g){layer=el("g",{class:"singlayer"},g.svg);dg=el("g",{},layer);
         head=el("line",{y1:LYR-14,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:0},layer);
         // words light up as they are sung: each word fills from left to right over the time its note lasts, and waits where the singer waits
@@ -377,9 +378,14 @@ async function singSong(startRow){
         const m=livePitch();
         if(m!=null){smp.push([tt,m]);if(smp.length>3000)smp.splice(0,1000);
           let i=0;while(i+1<R.st.length&&tt>=R.st[i+1])i++;if(tt>=R.st[0]&&tt<=R.end){octS.push(m-(sg.baseMidi+shown(ln,i)));if(octS.length>6000)octS.splice(0,2000);}const diff=fold(m-(sg.baseMidi+shown(ln,i)));
-          if(!live)live=el("circle",{r:5,fill:"none",stroke:"var(--ink)","stroke-width":2,opacity:.6},layer);
-          live.setAttribute("cx",x);live.setAttribute("cy",g.yOf(shown(ln,i)+Math.max(-9,Math.min(9,diff))));live.setAttribute("visibility","visible");
-        }else if(live)live.setAttribute("visibility","hidden");
+          // a thin line of the pitch as it is sung. Each point is the middle of the last three readings, so a single stray reading (a false octave jump) is not drawn; a real jump starts a new piece of line.
+          trQ.push([tt,m,Math.max(LEFT-10,Math.min(W-RIGHT,rowX(R.c,g,tt)))]);if(trQ.length>3)trQ.shift();
+          if(trQ.length===3&&trQ[2][0]-trQ[0][0]<0.12){const md=[trQ[0][1],trQ[1][1],trQ[2][1]].sort((p,q)=>p-q)[1],px=trQ[1][2];
+            if(md-sg.baseMidi>=g.lo-0.5&&md-sg.baseMidi<=g.hi+0.5){const y=g.yOf(md-sg.baseMidi).toFixed(1);
+              const brk=!trLast||trQ[1][0]-trLast[0]>0.12||Math.abs(md-trLast[1])>2.5;trD+=(brk?"M":"L")+px.toFixed(1)+" "+y;trLast=[trQ[1][0],md];
+              if(!trP)trP=el("path",{fill:"none",stroke:"#1f2937","stroke-width":1.4,"stroke-linejoin":"round","stroke-linecap":"round",opacity:.75},layer);trP.setAttribute("d",trD);}
+            else trLast=null;}
+        }
         let k=done;while(k<R.st.length&&tt>=winOf(R,k)[1]+0.3)k++;if(k>done)settle(k); // a word is settled a moment after it ends, so a late start still counts
       }
     }
@@ -461,6 +467,7 @@ function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).to
     <span id="sbRows"></span>
     <button class="bx" id="sbClose" title="Close">✕</button>`;
   document.body.appendChild(bar);
+  document.getElementById("sbTol").onchange=()=>{if(!S.running)render();}; // the bands around the notes follow Strictness
   document.getElementById("sbGo").onclick=()=>{if(S.running)S.stop=true;else singSong(S.lastRow||0);};
   document.getElementById("sbClose").onclick=()=>{S.stop=true;bar.style.display="none";};
   document.getElementById("sbVol").oninput=e=>{if(S.au)S.au.volume=+e.target.value;};
