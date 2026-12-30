@@ -393,7 +393,7 @@ async function addKaraoke(file){
         sg.kar.offset=+(bl/100).toFixed(2);}}}
   if(sg.audioFile||dirOK){sg.kar.file=sg.id+"-karaoke-"+file.name.replace(/[^\w.\-]+/g,"_");pendingAudio[sg.kar.file]=await file.arrayBuffer();}
   save();render();
-  document.getElementById("sbBack").value="kar";
+  sg.back="kar";document.getElementById("sbBack").value="kar";
 }
 function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).toFixed(2);song.kar.adj=+((song.kar.adj||0)+d).toFixed(2);song.kar.auto=true;S.nudged=true;
   if(S.au&&S.running){S.au.currentTime=Math.max(0,S.au.currentTime+d);}save();renderActions();renderSingBar();}
@@ -458,7 +458,10 @@ function renderActions(){
     if(b){b.textContent="🎤 Sing from here";b.title="Sing from this line to the end of the song";b.onclick=()=>{S.lastRow=li;singSong(li);};}});
   const sb=document.getElementById("sbBack");
   if(sb){[...sb.options].forEach(o=>{if(o.value==="kar")o.disabled=!song.kar;});
-    if(sb.value==="kar"&&!song.kar)sb.value="orig";}
+    // a song with a karaoke track plays it by default; a choice you make yourself is kept for that song
+    if(!sb.onchange)sb.onchange=()=>{song.back=sb.value;save();try{renderSingBar();}catch(e){}};
+    const want=song.back||(song.kar?"kar":"orig");
+    sb.value=(want==="kar"&&!song.kar)?"orig":want;}
 }
 {const _render=render;render=function(){_render();try{renderActions();}catch(e){console.warn(e);}};}
 
