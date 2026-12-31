@@ -136,6 +136,35 @@ function assignSyl(notes,N,env,hop,w,anc){
     out.unshift({t0:notes[i].t0,t1:notes[j].t1,pitch:best.pitch});j=i-1;}
   return out;
 }
+// A pause in the singing belongs where the words pause: after a comma or full stop, or before a word that starts a new sentence.
+// The line is cut at those places and each part is matched to its own notes, so a long held note is no longer shared with the word after the pause.
+function phraseFit(text,syl,notes,env,hop,w,anc,sylsOfLine){
+  const whole=()=>assignSyl(notes,syl.length,env,hop,w,anc);
+  try{
+    const words=text.trim().split(/\s+/).filter(Boolean),B=[];let k=0;
+    words.forEach((wd,wi)=>{const n=sylsOfLine(wd).length;
+      if(wi>0&&k>0&&k<syl.length){const prev=words[wi-1],cap=/^[A-Z]/.test(wd)&&!/^I(\b|')/.test(wd);
+        if(/[,.;:!?\u2026\u2014)]["'\u2019]?$/.test(prev)||cap)B.push(k);}
+      k+=n;});
+    if(k!==syl.length||!B.length||notes.length<2)return whole();
+    let G=[];for(let j=0;j+1<notes.length;j++){const gap=notes[j+1].t0-notes[j].t1;if(gap>=0.3)G.push({j,gap});}
+    if(!G.length)return whole();
+    G=G.slice().sort((a,b)=>b.gap-a.gap).slice(0,6).sort((a,b)=>a.j-b.j);const Bs=B.slice(0,6);
+    const total=notes.reduce((s,g)=>s+g.t1-g.t0,0)||1,cum=[];let c=0;notes.forEach(g=>{c+=g.t1-g.t0;cum.push(c/total);});
+    const m=Math.min(Bs.length,G.length);let best=null;
+    const comb=(arr,n,st,cur,out)=>{if(cur.length===n){out.push(cur.slice());return;}for(let i=st;i<arr.length;i++){cur.push(arr[i]);comb(arr,n,i+1,cur,out);cur.pop();}};
+    for(let n=m;n>=1&&!best;n--){const cb=[],cg=[];comb(Bs,n,0,[],cb);comb(G,n,0,[],cg);
+      for(const bs of cb)for(const gs of cg){let sc=0;for(let q=0;q<n;q++)sc+=Math.min(1.5,gs[q].gap)-2*Math.abs(bs[q]/syl.length-cum[gs[q].j]);
+        if(!best||sc>best.sc)best={sc,bs,gs};}}
+    if(!best||best.sc<=0)return whole();
+    const out=[];let s0=0,n0=0;
+    for(let q=0;q<=best.bs.length;q++){const s1=q<best.bs.length?best.bs[q]:syl.length,n1=q<best.gs.length?best.gs[q].j+1:notes.length;
+      const part=notes.slice(n0,n1);if(!part.length||s1<=s0)return whole();
+      const fit=assignSyl(part,s1-s0,env,hop,w.slice(s0,s1),anc?anc.slice(s0,s1):null);if(!fit||fit.length!==s1-s0)return whole();
+      out.push(...fit);s0=s1;n0=n1;}
+    return out.length===syl.length?out:whole();
+  }catch(e){return whole();}
+}
 function alignLines(raw,hop,env,lrc,sylsOfLine,durSec,anchors){
   const sm=cleanTrack(raw);let all=notesOf(sm,hop);
   if(env){const s=env.slice().sort((a,b)=>a-b),ref=s[Math.floor(s.length*.95)]||1; // quiet notes are backing singers or leftover instruments
@@ -154,7 +183,7 @@ function alignLines(raw,hop,env,lrc,sylsOfLine,durSec,anchors){
     if(wa){anc=[];const words=L.text.trim().split(/\s+/).filter(Boolean);let k=0;
       words.forEach((wd,wi)=>{const n=sylsOfLine(wd).length;anc[k]=wa[wi]!=null?wa[wi]:null;for(let q=1;q<n;q++)anc[k+q]=null;k+=n;});
       if(k!==syl.length)anc=null;}
-    if(inW.length)fit=assignSyl(inW,syl.length,env,hop,w,anc);
+    if(inW.length)fit=phraseFit(L.text,syl,inW,env,hop,w,anc,sylsOfLine);
     else{const span=Math.min(w1-w0-0.35,syl.length*0.6);fit=syl.map((_,k)=>({t0:w0+0.35+span*k/syl.length,t1:w0+0.35+span*(k+1)/syl.length,pitch:prevPitch,guess:true}));}
     fit.forEach(g=>{if(g.pitch!=null)prevPitch=g.pitch;});
     // cross-check the words against what was actually sung in this stretch
