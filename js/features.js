@@ -370,6 +370,10 @@ async function singSong(startRow){
         for(let s=g.lo;s<=g.hi;s++){const pc=(((Math.round(sg.baseMidi+s))%12)+12)%12,black=[1,3,6,8,10].includes(pc);
           el("rect",{x:LEFT-8,y:g.yOf(s)-ST/2,width:W-RIGHT-LEFT+8,height:ST,fill:black?"#e9edf4":"#f6f7fa"},layer);
           el("line",{x1:LEFT-8,x2:W-RIGHT,y1:g.yOf(s)+ST/2,y2:g.yOf(s)+ST/2,stroke:pc===0?"var(--staffStrong)":"#fff","stroke-width":pc===0?1.2:1},layer);}
+        // the original singer's whole pitch line for this row, faint and behind everything, there from the start
+        if(lnr.trace&&lnr.trace.length){let d="",pv=null;for(const [q,m] of lnr.trace){if(q<ta||q>tb||m<g.lo-0.5||m>g.hi+0.5){pv=null;continue;}
+            d+=((pv&&q-pv[0]<=0.09&&Math.abs(m-pv[1])<=2.5)?"L":"M")+tx(q).toFixed(1)+" "+g.yOf(m).toFixed(1);pv=[q,m];}
+          if(d)el("path",{d,fill:"none",stroke:"#7c3aed","stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round",opacity:.5},layer);}
         hl=[];let prevRight=-99,prevTy=LYR;
         lnr.syl.forEach((w,i)=>{const s0=R0.st[i],nx=R0.st[i+1]!=null?R0.st[i+1]:R0.end,e0=Math.max(s0+0.08,Math.min(nx,(lnr.te&&lnr.te[i]!=null)?lnr.te[i]:nx));
           const x1=tx(s0),x2=Math.max(x1+5,tx(e0)-2),sh=shown(lnr,i);
