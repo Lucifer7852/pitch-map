@@ -296,7 +296,7 @@ async function singSong(startRow){
   const speed=+document.getElementById("sbSpeed").value,mode=document.getElementById("sbBack").value;
   const bk=await backingFor(sg,mode);
   if(typeof leakPrepare==="function")await leakPrepare(sg,bk&&bk.kar?"kar":mode,bk);
-  S.running=true;S.stop=false;S.rowScores={};S.msg="Get ready…";renderSingBar(true);
+  S.running=true;S.stop=false;S.rowScores={};S.msg="Get ready…";{const o=document.getElementById("slowTip");if(o)o.remove();}renderSingBar(true);
   const startT=Math.max(bk?-bk.off:0,T[startRow].t0-3);
   let au=null,now;
   if(bk){au=new Audio(bk.url);au.preservesPitch=true;au.playbackRate=speed;au.volume=+document.getElementById("sbVol").value;
@@ -435,6 +435,14 @@ async function singSong(startRow){
   finishRow();if(au){au.pause();}S.au=null;
   const total=all.v>=3?Math.round(100*all.on/all.v):null;
   S.msg=total==null?(all.f>5?"I could not hear you. Sing closer to the mic, or check Chrome is using the right microphone.":"Stopped"):(S.stop?"Stopped. ":"Done! ")+total+"% of your notes on pitch · heard "+(all.h||0)+" of "+all.f+" words"+((all.h||0)>all.v?" ("+((all.h||0)-all.v)+" too unclear to judge)":"")+(octK?" · most of it was sung about an octave "+(octK<0?"below":"above")+" the song, which counts as wrong":"")+(Math.abs(latAdj)>=0.05?" · timing corrected by "+latAdj.toFixed(2)+" s for this mic and speaker setup":"");
+  // under 75%: a pop-up in the bottom right corner suggests the next slower speed
+  {const old=document.getElementById("slowTip");if(old)old.remove();
+    if(total!=null&&total<75&&speed>0.41&&all.v>=5){const nx=[0.9,0.8,0.7,0.6,0.5,0.4].find(v=>v<speed-0.01),d=document.createElement("div");d.id="slowTip";
+      d.style.cssText="position:fixed;right:18px;bottom:18px;z-index:9999;max-width:300px;background:#111827;color:#fff;padding:14px 16px;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.3);font:14px system-ui";
+      d.innerHTML='<div style="font-weight:700;margin-bottom:4px">'+total+'% on pitch</div><div style="margin-bottom:10px">That is under 75%. Try the song slower: the notes stay the same, you just get more time to land each one.</div><button id="slowGo" style="background:#2f6bff;color:#fff;border:0;border-radius:8px;padding:7px 12px;font:inherit;font-weight:600;cursor:pointer">Set speed to '+Math.round(nx*100)+'%</button> <button id="slowNo" style="background:transparent;color:#cbd5e1;border:0;padding:7px 8px;font:inherit;cursor:pointer">Not now</button>';
+      document.body.appendChild(d);
+      d.querySelector("#slowGo").onclick=()=>{const s=document.getElementById("sbSpeed");if(s){s.value=String(nx);s.dispatchEvent(new Event("change"));}d.remove();};
+      d.querySelector("#slowNo").onclick=()=>d.remove();}}
   S.running=false;S.stop=false;renderSingBar();
   // keep the last attempt of each song, so it can be looked at afterwards
   try{if(rec&&rec.state!=="inactive"){await new Promise(q=>{rec.onstop=q;rec.stop();});if(recCh.length)await kvSet("attrec:"+sg.id,new Blob(recCh,{type:rec.mimeType}));}}catch(e){}
@@ -500,7 +508,7 @@ function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).to
     <span class="sm" id="sbMsg"></span>
     <label>Backing <select id="sbBack"><option value="kar">Karaoke track</option><option value="orig">Original song</option><option value="none">None</option></select></label>
     <label>Volume <input type="range" id="sbVol" min="0" max="1" step="0.05" value="0.7" style="width:80px;vertical-align:middle"></label>
-    <label>Speed <select id="sbSpeed"><option value="1">100%</option><option value="0.9">90%</option><option value="0.8">80%</option><option value="0.7">70%</option></select></label>
+    <label>Speed <select id="sbSpeed"><option value="1">100%</option><option value="0.9">90%</option><option value="0.8">80%</option><option value="0.7">70%</option><option value="0.6">60%</option><option value="0.5">50%</option><option value="0.4">40%</option></select></label>
     <label title="With headphones the mic hears only you, which gives the most accurate check"><input type="checkbox" id="sbHead"> I'm wearing headphones</label>
     <label title="How close to the note you must be for a green dot">Strictness <select id="sbTol"><option value="1.5">Relaxed</option><option value="1" selected>Normal</option><option value="0.6">Strict</option></select></label>
     <span title="How loud the mic hears you right now" style="display:inline-block;width:46px;height:8px;border:1px solid var(--line);border-radius:4px;overflow:hidden;vertical-align:middle"><span id="sbLvlIn" style="display:block;height:100%;width:0;background:#16a34a"></span></span>
