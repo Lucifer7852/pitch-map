@@ -378,23 +378,24 @@ async function singSong(startRow){
           // the word fills with colour over the time its note lasts
           const id="hl"+r+"_"+i+"_"+Date.now()%100000,cp=el("clipPath",{id},layer),rc=el("rect",{x:bb.x-1,y:bb.y-3,width:0,height:bb.height+6},cp);
           const o=el("text",{x:x1,y:ty,"text-anchor":"start",class:"syl","font-size":14,"clip-path":"url(#"+id+")",style:"fill:#2563eb;pointer-events:none"},layer);o.textContent=w;
-          hl[i]={rc,w:bb.width+2,s:s0,e:Math.max(e0,s0+0.12),p:-1};});
+          hl[i]={rc,w:bb.width+2,x0:bb.x-1,s:s0,e:Math.max(e0,s0+0.12),p:-1};});
         trG=el("g",{},layer);dg=el("g",{},layer);
         tipL=el("line",{"stroke-width":3,"stroke-linecap":"round",visibility:"hidden"},layer);tip=el("circle",{r:5,stroke:"#fff","stroke-width":1.5,visibility:"hidden"},layer);
-        head=el("line",{y1:LYR+12,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:.75},layer);
+        head=el("line",{y1:LYR-32,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:.75},layer);
         label=el("text",{x:LEFT,y:16,"font-size":13,"font-weight":700,fill:"var(--dot)"},layer);
         g.svg.parentElement.scrollIntoView({behavior:"smooth",block:"center"});}
       S.msg="Line "+(r+1)+" of "+T.length;renderSingBar();}
     const g=geo[r],ln=sg.lines[r],R=T[r];
     if(g&&head){
       const x=Math.max(LEFT-8,Math.min(W-RIGHT,tx?tx(t-HL):LEFT));
-      for(const h of hl){if(!h)continue;const pr=Math.max(0,Math.min(1,(t-HL-h.s)/(h.e-h.s)));if(pr!==h.p){h.p=pr;h.rc.setAttribute("width",(h.w*pr).toFixed(1));}}
       if(typeof LEAK!=="undefined"){const lv=document.getElementById("sbLvlIn");if(lv)lv.style.width=Math.min(100,Math.round((LEAK.rms||0)*900))+"%";}
 
       const lead=R.t0-t;label.textContent=lead>0.2?(lead>3.2?"":"Sing in "+Math.ceil(lead/ (1))+"…"):"";
       const tt=t-LAT-latAdj;S.tt=tt;
       // the moving line marks the newest sound from the mic (not where the song is): the voice line always runs right up to it
-      const hx=Math.max(LEFT-8,Math.min(W-RIGHT,tx?tx(tt):LEFT));head.setAttribute("x1",hx);head.setAttribute("x2",hx);let tipOn=false;if(rec&&rec.state==="inactive"&&S.recT0==null){try{rec.start(1000);S.recT0=t;}catch(e){rec=null;}}
+      const hx=Math.max(LEFT-8,Math.min(W-RIGHT,tx?tx(tt):LEFT));head.setAttribute("x1",hx);head.setAttribute("x2",hx);let tipOn=false;
+      // each word starts where its note starts, and lights up exactly as far as the moving line has reached: the edge of the colour is the line itself
+      for(const h of hl){if(!h)continue;const pr=Math.max(0,Math.min(h.w,hx-h.x0));if(pr!==h.p){h.p=pr;h.rc.setAttribute("width",pr.toFixed(1));}}if(rec&&rec.state==="inactive"&&S.recT0==null){try{rec.start(1000);S.recT0=t;}catch(e){rec=null;}}
       const resting=tt<R.st[0]-0.5||tt>R.end+0.7;
       if(typeof leakTick==="function")leakTick(au?au.currentTime:null,au?au.volume:0,resting);
       if(tt>=R.st[0]-0.45&&tt<=R.end+0.75){ // listen a little before and after the line too, for words sung early or late
