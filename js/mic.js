@@ -23,14 +23,14 @@ async function fillMics(){const sel=document.getElementById("sbMic");if(!sel||!n
   sel.value=[...sel.options].some(o=>o.value===cur)?cur:"";showLag();}
 const wireless=()=>/airpods|bluetooth|buds|beats|wireless|headset/i.test(micLabel);
 // seconds between the app sending a sound out and hearing it come back in through this mic
-function roundTrip(){const s=parseFloat(LS("pitchmap.lag."+(micLabel||"default")));if(isFinite(s)&&s>=(wireless()?0.06:0.015)&&s<=0.4)return s;return wireless()?0.26:0.11;}
+function roundTrip(){return 0;} // his decision (2026-12-31): assume no mic delay anywhere; saved measurements are ignored
 function outDelay(){let o=0.03;try{const a=ctx();o=a.outputLatency||a.baseLatency||0.03;}catch(e){}return Math.min(0.3,Math.max(0.005,o));}
 function headAdj(){const v=parseFloat(LS("pitchmap.headAdj"));return isFinite(v)?v:0;}
 function headLag(){return outDelay()+headAdj();}         // the moving line shows what you are hearing right now
-function scoreLag(){return roundTrip()+0.045;}            // your voice is compared with the note that was playing when you sang it
+function scoreLag(){return 0;}            // your voice is compared with the note that was playing when you sang it
 function showLag(){const e=document.getElementById("sbLag");if(!e)return;const sv=parseFloat(LS("pitchmap.lag."+(micLabel||"default"))),cal=isFinite(sv)&&sv>=(wireless()?0.06:0.015)&&sv<=0.4;
   const lv=document.getElementById("sbLive");if(lv){lv.textContent=micLost?"⚠ "+micLabel+(micLost==="ended"?" was disconnected. Press Test mic.":" has gone silent (the Mac may have switched it)."):micLabel?(micFell?"⚠ The mic you picked would not open. Listening on: ":"Listening on: ")+micLabel:"Mic not open yet";lv.style.color=micFell||micLost?"#e5484d":"";}
-  e.textContent=micLabel?"mic delay "+roundTrip().toFixed(2)+" s"+(cal?" (measured)":" (estimate)"):"";
+  e.textContent="";if(0)e.textContent=micLabel?"mic delay "+roundTrip().toFixed(2)+" s"+(cal?" (measured)":" (estimate)"):"";
   const h=document.getElementById("sbHeadV");if(h){const v=headAdj();h.textContent=v===0?"auto":(v>0?"+":"")+v.toFixed(2)+" s";}}
 function nudgeHead(d){LS("pitchmap.headAdj",String(+(headAdj()+d).toFixed(2)));showLag();}
 // Play a few clicks through the speakers and time how long they take to come back through the mic
@@ -113,6 +113,7 @@ livePitch=function(){
   document.getElementById("sbTest").onclick=()=>{mic=null;getMicFor().then(showLag).catch(()=>{const lv=document.getElementById("sbLive");if(lv)lv.textContent="Chrome would not open a mic. Check the mic icon in the address bar.";});};
   setInterval(()=>{const b=document.getElementById("sbLive2");if(!b||bar.style.display==="none")return;let v=0;if(mic&&micStream&&micStream.active){try{v=(typeof S!=="undefined"&&S.running)?(LEAK.rms||0):micRms();}catch(e){}}
     b.style.width=Math.min(100,Math.round(Math.sqrt(v)*250))+"%";},80);
+  document.getElementById("sbCal").style.display="none";
   document.getElementById("sbCal").onclick=()=>measureMicDelay();
   document.getElementById("sbHm").onclick=()=>nudgeHead(-0.02);document.getElementById("sbHp").onclick=()=>nudgeHead(0.02);
   fillMics();showLag();})();

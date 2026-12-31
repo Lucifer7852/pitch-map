@@ -308,7 +308,7 @@ async function singSong(startRow){
   let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
   let done=0,live=null,hl=[],smp=[],rowRes=[],dg=null,trG=null,trQ=[],trLast=null,bx=[],tx=null,tip=null,tipL=null;S.log=[];S.late=[];
   // A delay that is the same on every line comes from the setup (mic, speakers), not from the singer: it is learned and taken out, and remembered for this mic.
-  const autoKey="pitchmap.auto."+(typeof micLabel!=="undefined"?micLabel:"");let latAdj=0;try{const v=parseFloat(localStorage.getItem(autoKey));if(isFinite(v))latAdj=Math.max(-0.2,Math.min(0.6,v));}catch(e){}
+  const autoKey="pitchmap.auto."+(typeof micLabel!=="undefined"?micLabel:"");let latAdj=0;try{const v=parseFloat(localStorage.getItem(autoKey));if(0&&isFinite(v))latAdj=Math.max(-0.2,Math.min(0.6,v));}catch(e){}
   S.autoLag=latAdj;const lateAll=[];
   let rec=null;const recCh=[];S.recT0=null; // keep the sound of this attempt (on this computer only) so a wrong judgement can be checked afterwards
   try{if(typeof micStream!=="undefined"&&micStream&&micStream.active&&window.MediaRecorder){rec=new MediaRecorder(micStream,{audioBitsPerSecond:64000});rec.ondataavailable=e=>{if(e.data&&e.data.size)recCh.push(e.data);};}}catch(e){rec=null;}
@@ -347,7 +347,7 @@ async function singSong(startRow){
       rowRes=best.res;if(Math.abs(bdl)>=0.25)rowRes.late=+bdl.toFixed(2);done=n;drawRow();
       if(best.res.filter(e=>e&&!e.unsure).length>=3){S.late.push(+bdl.toFixed(2));lateAll.push(+bdl.toFixed(2));}
       if(S.late.length>=3){const q=S.late.slice().sort((x,y)=>x-y),md=q[Math.floor(q.length/2)];
-        if(Math.abs(md)>=0.08){latAdj=Math.max(-0.2,Math.min(0.6,latAdj+md*0.8));S.autoLag=latAdj;try{localStorage.setItem(autoKey,latAdj.toFixed(3));}catch(e){}S.late=[];}
+        if(0&&Math.abs(md)>=0.08){latAdj=Math.max(-0.2,Math.min(0.6,latAdj+md*0.8));S.autoLag=latAdj;try{localStorage.setItem(autoKey,latAdj.toFixed(3));}catch(e){}S.late=[];}
         else if(S.late.length>6)S.late.shift();}
       rowRes.forEach((e,k)=>{stat.f++;all.f++;if(e){all.h=(all.h||0)+1;if(!e.unsure){stat.v++;all.v++;if(Math.abs(e.d)<=tol){stat.on++;all.on++;}}}S.log.push([r,k,e?+e.d.toFixed(2):null,e?e.n:0,e&&e.unsure?1:0,e?+e.dev.toFixed(2):null]);});
       if(stat.v>=Math.max(2,stat.f*0.3))S.rowScores[r]=Math.round(100*stat.on/stat.v);}
