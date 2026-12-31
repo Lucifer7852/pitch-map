@@ -69,7 +69,7 @@ async function measureMicDelay(){
 }
 /* ---------- speaker leak: the music coming out of the speakers must not be scored as your singing ---------- */
 const LEAK={env:null,key:null,k:0,ratios:[],now:0};
-async function leakPrepare(sg,mode,bk){LEAK.env=null;LEAK.k=0;LEAK.ratios=[];LEAK.now=0;LEAK.gated=0;LEAK.calls=0;LEAK.hist=null;LEAK.unpitched=0;LEAK.rest=[];LEAK.floor=0;if(!bk||!bk.url)return;
+async function leakPrepare(sg,mode,bk){LEAK.env=null;LEAK.k=0;LEAK.ratios=[];LEAK.now=0;LEAK.gated=0;LEAK.calls=0;LEAK.hist=null;LEAK.unpitched=0;LEAK.rest=[];LEAK.floor=0;LEAK.pv=null;LEAK.octRun=0;LEAK.octFix=0;if(!bk||!bk.url)return;
   const key=sg.id+":"+mode;if(LEAK.key===key&&LEAK.saved){LEAK.env=LEAK.saved;return;}
   try{const blob=await kvGet((mode==="kar"?"kar:":"rec:")+sg.id);let buf=null;if(blob)buf=await decodeBlob(blob);else if(mode==="orig")buf=audioCache[sg.id]||null;if(!buf)return;
     const h=Math.round(buf.sampleRate/20),n=Math.floor(buf.length/h),env=new Float32Array(n),nc=buf.numberOfChannels,ch=[];for(let c=0;c<nc;c++)ch.push(buf.getChannelData(c));
@@ -93,16 +93,28 @@ function leakTick(audioTime,vol,resting){ // audioTime: position in the backing 
 livePitch=function(){
   if(!mic)return null;const {x,n,dsr,rms}=micFrame();LEAK.rms=rms;LEAK.calls=(LEAK.calls||0)+1;
   if(!LEAK.hist)LEAK.hist=new Array(12).fill(0);LEAK.hist[Math.min(11,Math.max(0,Math.floor(Math.log2(Math.max(rms,1e-4)/1e-4))))]++; // loudness histogram, for looking at an attempt afterwards
-  const gate=Math.max(0.002,(LEAK.floor||0)*1.6,LEAK.now||0);
+  // Once a voice is sounding, the bar to keep following it is lower than the bar to start: the quiet end of a note and soft singing stay on the line.
+  // With Cancel speaker sound on, Chrome has already removed the song, so the extra leak gate is not stacked on top of it.
+  const nowT=performance.now()/1000,pv=LEAK.pv,cont=!!pv&&nowT-pv.t<0.15;
+  const gate=Math.max(0.002,(LEAK.floor||0)*1.6,ecOn()?0:(LEAK.now||0))*(cont?0.6:1);
   if(rms<gate){LEAK.gated=(LEAK.gated||0)+1;return null;}
   const tauMin=Math.floor(dsr/700),tauMax=Math.ceil(dsr/70),Wn=n-tauMax-2,d=new Float32Array(tauMax+2);
   for(let tau=1;tau<=tauMax+1;tau++){let s=0;for(let j=0;j<Wn;j++){const v=x[j]-x[j+tau];s+=v*v;}d[tau]=s;}
   let run=0;for(let tau=1;tau<=tauMax+1;tau++){run+=d[tau];d[tau]=run?d[tau]*tau/run:1;}
   // the clearest repeat in the sound, then the shortest repeat that is nearly as clear (so a note is not mistaken for the one an octave below)
   let mn=1,best=-1;for(let tau=tauMin+1;tau<tauMax;tau++)if(d[tau]<mn){mn=d[tau];best=tau;}
-  if(best<0||mn>0.4){LEAK.unpitched=(LEAK.unpitched||0)+1;return null;}
+  if(best<0){LEAK.unpitched=(LEAK.unpitched||0)+1;return null;}
   for(let tau=tauMin+1;tau<tauMax;tau++)if(d[tau]<=mn+0.08&&d[tau]<=d[tau-1]&&d[tau]<=d[tau+1]){best=tau;break;}
-  const a=d[best-1],b=d[best],c=d[best+1],den=a-2*b+c,sh=den?0.5*(a-c)/den:0;return 69+12*Math.log2(dsr/(best+sh)/440);
+  const a=d[best-1],b=d[best],c=d[best+1],den=a-2*b+c,sh=den?0.5*(a-c)/den:0;let midi=69+12*Math.log2(dsr/(best+sh)/440);
+  // a breathy or changing moment is still followed when it carries on from the note just before; a cold start has to be clearer
+  if(mn>(cont&&Math.abs(midi-pv.m)<=2?0.6:0.4)){LEAK.unpitched=(LEAK.unpitched||0)+1;return null;}
+  // A sudden leap of about an octave (or an octave and a fifth) for a split second is the detector slipping, not the singer: it is put back in the octave of the note before.
+  // If the leap lasts (more than about an eighth of a second) it is real and is let through.
+  if(cont){const dd=midi-pv.m,ad=Math.abs(dd),k=(ad>=10.5&&ad<=14)?12:(ad>=17.5&&ad<=20.5)?19:(ad>=22.5&&ad<=25.5)?24:0;
+    if(k&&(LEAK.octRun||0)<8){LEAK.octRun=(LEAK.octRun||0)+1;LEAK.octFix=(LEAK.octFix||0)+1;const fixed=midi-Math.sign(dd)*k;LEAK.pv={t:nowT,m:fixed};return fixed;}
+    if(!k)LEAK.octRun=0;}
+  else LEAK.octRun=0;
+  LEAK.pv={t:nowT,m:midi};return midi;
 };
 (function(){const bar=document.getElementById("singbar");if(!bar)return;
   const hp=document.getElementById("sbHead");if(hp&&hp.parentElement)hp.parentElement.style.display="none";

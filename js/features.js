@@ -412,16 +412,17 @@ async function singSong(startRow){
           let i=0;while(i+1<R.st.length&&tt>=R.st[i+1])i++;if(tt>=R.st[0]&&tt<=R.end){octS.push(m-(sg.baseMidi+shown(ln,i)));if(octS.length>6000)octS.splice(0,2000);}const diff=fold(m-(sg.baseMidi+shown(ln,i)));
           // The voice, as one line over the notes. Each point is the middle of the last three readings, so a single stray reading (a false octave jump) is not drawn; a real jump starts a new piece of line.
           // Its colour says how close it is to the note of the word due at that moment: the same rule as the score, shown as it happens.
-          trQ.push([tt,m]);if(trQ.length>3)trQ.shift();
-          if(trQ.length===3&&trQ[2][0]-trQ[0][0]<0.12&&tx&&trG){const md=[trQ[0][1],trQ[1][1],trQ[2][1]].sort((p,q)=>p-q)[1],pt=trQ[1][0],rel=md-sg.baseMidi;
+          if(trQ.length&&tt-trQ[trQ.length-1][0]>0.25)trQ=[];trQ.push([tt,m]);if(trQ.length>3)trQ.shift();
+          if(trQ.length===3&&trQ[2][0]-trQ[0][0]<0.3&&tx&&trG){const md=[trQ[0][1],trQ[1][1],trQ[2][1]].sort((p,q)=>p-q)[1],pt=trQ[1][0],rel=md-sg.baseMidi;
             if(rel>=g.lo-0.5&&rel<=g.hi+0.5){const px=Math.max(LEFT-8,Math.min(W-RIGHT,tx(pt))),py=g.yOf(rel);
-              if(trLast&&pt-trLast[0]<=0.12&&Math.abs(md-trLast[1])<=2.5){let j=0;while(j+1<R.st.length&&pt>=R.st[j+1])j++;
-                const ad=Math.abs(rel-shown(ln,j)),inWord=pt>=R.st[0]&&pt<=R.end;
-                el("line",{x1:trLast[2],y1:trLast[3],x2:px,y2:py,stroke:!inWord?"#64748b":ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d","stroke-width":3,"stroke-linecap":"round"},trG);}
+              // the line only stops for a real silence (a quarter of a second or more). A leap between two notes without a pause is joined by a thin grey stroke, so the line stays whole.
+              if(trLast&&pt-trLast[0]<=0.25){let j=0;while(j+1<R.st.length&&pt>=R.st[j+1])j++;
+                const ad=Math.abs(rel-shown(ln,j)),inWord=pt>=R.st[0]&&pt<=R.end,leap=Math.abs(md-trLast[1])>2.5;
+                el("line",{x1:trLast[2],y1:trLast[3],x2:px,y2:py,stroke:leap?"#94a3b8":!inWord?"#64748b":ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d","stroke-width":leap?1.5:3,"stroke-linecap":"round"},trG);}
               trLast=[pt,md,px,py];}
             else trLast=null;}
           // the tip: from the last steady point straight to this very reading, with a dot on the moving line at the exact pitch right now
-          {const rel=m-sg.baseMidi;if(trLast&&tt-trLast[0]<=0.12&&Math.abs(m-trLast[1])<=2.5&&rel>=g.lo-0.5&&rel<=g.hi+0.5&&tip){const py=g.yOf(rel);let j=0;while(j+1<R.st.length&&tt>=R.st[j+1])j++;
+          {const rel=m-sg.baseMidi;if(trLast&&tt-trLast[0]<=0.25&&Math.abs(m-trLast[1])<=2.5&&rel>=g.lo-0.5&&rel<=g.hi+0.5&&tip){const py=g.yOf(rel);let j=0;while(j+1<R.st.length&&tt>=R.st[j+1])j++;
             const ad=Math.abs(rel-shown(ln,j)),col=(tt<R.st[0]||tt>R.end)?"#64748b":ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d";
             tipL.setAttribute("x1",trLast[2]);tipL.setAttribute("y1",trLast[3]);tipL.setAttribute("x2",hx);tipL.setAttribute("y2",py);tipL.setAttribute("stroke",col);
             tip.setAttribute("cx",hx);tip.setAttribute("cy",py);tip.setAttribute("fill",col);tipOn=true;}}
@@ -447,7 +448,7 @@ async function singSong(startRow){
   // keep the last attempt of each song, so it can be looked at afterwards
   try{if(rec&&rec.state!=="inactive"){await new Promise(q=>{rec.onstop=q;rec.stop();});if(recCh.length)await kvSet("attrec:"+sg.id,new Blob(recCh,{type:rec.mimeType}));}}catch(e){}
   try{const L=typeof LEAK!=="undefined"?LEAK:{};await kvSet("att:"+sg.id,{at:Date.now(),title:sg.title,mic:typeof micLabel!=="undefined"?micLabel:"",roundTrip:typeof roundTrip==="function"?roundTrip():null,measured:typeof roundTrip==="function"?isFinite(parseFloat(localStorage.getItem("pitchmap.lag."+(micLabel||"default")))):null,
-    octK,recT0:S.recT0,micEvt:typeof micEvt!=="undefined"?micEvt.slice(-15):null,micLost:typeof micLost!=="undefined"?micLost:"",headLag:HL,mode,vol:au?au.volume:null,speed,tol,anyOct,msg:S.msg,rows:S.rowScores,leakK:L.k,floor:L.floor,gated:L.gated,unpitched:L.unpitched,calls:L.calls,late:lateAll,autoLag:latAdj,rmsP:L.hist?L.hist.slice():null,log:S.log});}catch(e){}
+    octK,recT0:S.recT0,micEvt:typeof micEvt!=="undefined"?micEvt.slice(-15):null,micLost:typeof micLost!=="undefined"?micLost:"",headLag:HL,mode,vol:au?au.volume:null,speed,tol,anyOct,msg:S.msg,rows:S.rowScores,leakK:L.k,floor:L.floor,gated:L.gated,unpitched:L.unpitched,octFix:L.octFix,calls:L.calls,late:lateAll,autoLag:latAdj,rmsP:L.hist?L.hist.slice():null,log:S.log});}catch(e){}
 }
 singLine=function(li){singSong(li);};
 
