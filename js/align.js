@@ -293,6 +293,9 @@ function karSongTime(k,kt){let t=kt-karLagAt(k,kt);for(let i=0;i<3;i++)t=kt-karL
 async function refindNotes(){
   const sg=song,info=document.getElementById("actMsg");
   if(!sg.lrc){info.textContent="This song has no timed lyrics, so it can't be redone automatically.";return;}
+  // a song whose words were checked one by one against the recording must not be redone by accident: that would undo the check
+  let checked=!!sg.xcheck;try{const b=JSON.parse(localStorage.getItem("pitchmap.backup.beforeCrossCheck")||"null");if(b&&b.id===sg.id)checked=true;}catch(e){}
+  if(checked&&!confirm("STOP: the words of “"+sg.title+"” were checked one by one against the recording. Finding the notes again would undo that and bring old mistakes back.\n\nPress Cancel to keep the checked version (recommended)."))return;
   if(!confirm("Find the notes again for “"+sg.title+"”? Dots you fixed by hand in this song will be replaced."))return;
   info.textContent="Finding the notes again…";await new Promise(r=>setTimeout(r,30));
   try{localStorage.setItem("pitchmap.backup.beforeRefind",JSON.stringify(sg));}catch(e){}
