@@ -332,6 +332,10 @@ async function singSong(startRow){
     rowRes.forEach((res,k)=>{if(res===undefined||!bx[k])return;const b=bx[k];
       if(res){const dv=res.d,ad=Math.abs(dv),col=res.unsure?"#94a3b8":ad<=tol?"#16a34a":ad<=tol+1?"#f59e0b":"#e5484d";
         const c=el("rect",{x:b.x1,y:b.ty+5,width:Math.max(6,b.x2-b.x1),height:4,rx:2,fill:col},dg);
+        // one dot per word: the best single estimate of the note that was sung on it (the middle of everything heard during the word). It appears when the word is over and then stays put.
+        const sung=shown(ln,k)+dv;if(sung>=g.lo-0.5&&sung<=g.hi+0.5){const dt=el("circle",{cx:b.xm,cy:g.yOf(sung),r:6,fill:col,stroke:"#fff","stroke-width":2},dg);
+          el("title",{},dt).textContent="You sang about "+noteName(Math.round(sung))+(res.unsure?" (not sure)":"");}
+        else el("path",{d:sung>g.hi?`M${b.xm-5} ${g.yOf(g.hi)+2}l5 -7l5 7z`:`M${b.xm-5} ${g.yOf(g.lo)-2}l5 7l5 -7z`,fill:col},dg); // sung above or below what this row shows
         el("title",{},c).textContent=res.unsure?"Not sure: too short or too wobbly to judge, so it is not counted":(ad<=tol?"On the note":(dv>0?"About "+ad.toFixed(1)+" notes too high":"About "+ad.toFixed(1)+" notes too low"));}
       else el("line",{x1:b.x1,x2:Math.max(b.x1+6,b.x2),y1:b.ty+7,y2:b.ty+7,stroke:"#94a3b8","stroke-width":2,"stroke-dasharray":"3 3"},dg);});
     if(rowRes.late)el("text",{x:W-RIGHT,y:g.H-6,"text-anchor":"end","font-size":11,fill:"#64748b"},dg).textContent="you were about "+Math.abs(rowRes.late).toFixed(1)+" s "+(rowRes.late>0?"late":"early")+" on this line";};
@@ -373,7 +377,7 @@ async function singSong(startRow){
           el("rect",{x:x1,y:g.yOf(sh)-ST/2,width:x2-x1,height:ST,rx:3,fill:"var(--dot)",opacity:.5},layer);
           const ty=(x1<prevRight+6&&prevTy===LYR)?LYR-17:LYR;
           const t0=el("text",{x:x1,y:ty,"text-anchor":"start",class:"syl","font-size":14},layer);t0.textContent=w;let bb;try{bb=t0.getBBox();}catch(e){bb={x:x1,y:ty-12,width:w.length*8,height:16};}
-          prevRight=bb.x+bb.width;prevTy=ty;bx[i]={x1,x2:Math.max(x2,x1+Math.min(bb.width,30)),ty};
+          prevRight=bb.x+bb.width;prevTy=ty;bx[i]={x1,x2:Math.max(x2,x1+Math.min(bb.width,30)),ty,xm:(x1+x2)/2};
           el("line",{x1,x2:x1,y1:ty+3,y2:g.yOf(sh)-ST/2,stroke:"var(--dot)","stroke-width":1,opacity:.25},layer);
           // the word fills with colour over the time its note lasts
           const id="hl"+r+"_"+i+"_"+Date.now()%100000,cp=el("clipPath",{id},layer),rc=el("rect",{x:bb.x-1,y:bb.y-3,width:0,height:bb.height+6},cp);
