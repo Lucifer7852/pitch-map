@@ -287,30 +287,35 @@ async function backingFor(sg,mode){
     if(u&&mode==="orig")return {url:u,off:0};}
   return null;
 }
-async function singSong(startRow){
+async function singSong(startRow,opt){
   if(S.running){S.stop=true;return;}
+  const loopLine=!!(opt&&opt.loop);S.loop=loopLine;S.lastLoop=loopLine;S.takes=[];
   if(P.running)return;
   const sg=song,T=timeline(sg);startRow=Math.max(0,Math.min(startRow||0,T.length-1));
   const hp=document.getElementById("sbHead").checked;
   try{await getMicFor(hp);}catch(e){S.msg="Chrome needs microphone access. Click the mic icon in the address bar to allow it.";renderSingBar(true);return;}
   const speed=+document.getElementById("sbSpeed").value,mode=document.getElementById("sbBack").value;
-  const bk=await backingFor(sg,mode);
+  let bk=await backingFor(sg,mode);
   if(typeof leakPrepare==="function")await leakPrepare(sg,bk&&bk.kar?"kar":mode,bk);
+  // key change: the notes move by the whole shift, the backing by the same shift brought within half an octave (a backing moved a full octave sounds wrong, and is the same key anyway)
+  let kf=1;const ks=typeof keyAudioShift==="function"?keyAudioShift(sg):0;
+  if(bk&&ks&&typeof keyUrl==="function"){S.msg="Moving the song into your key…";renderSingBar(true);const u=await keyUrl(sg,bk.kar?"kar":"orig",ks);if(u){bk={...bk,url:u};kf=Math.pow(2,ks/12);}else{S.msg="Could not change the key of the backing. Set Key back to Original.";renderSingBar(true);return;}}
   S.running=true;S.stop=false;S.rowScores={};S.msg="Get ready…";{const o=document.getElementById("slowTip");if(o)o.remove();}renderSingBar(true);
-  const startT=Math.max(bk?-bk.off:0,T[startRow].t0-3);
+  let startT=Math.max(bk?-bk.off:0,T[startRow].t0-3);
   let au=null,now;
-  if(bk){au=new Audio(bk.url);au.preservesPitch=true;au.playbackRate=speed;au.volume=+document.getElementById("sbVol").value;
-    S.au=au;au.currentTime=Math.max(0,startT+(bk.kar?karLagAt(bk.kar,startT):bk.off));
+  if(bk){au=new Audio(bk.url);au.preservesPitch=true;au.playbackRate=speed/kf;au.volume=+document.getElementById("sbVol").value;
+    S.au=au;S.kf=kf;au.currentTime=Math.max(0,startT+(bk.kar?karLagAt(bk.kar,startT):bk.off))/kf;
     try{await au.play();}catch(e){au=null;}}
-  if(au)now=bk.kar?()=>karSongTime(bk.kar,au.currentTime):()=>au.currentTime-bk.off;
-  else{const p0=performance.now();now=()=>startT+(performance.now()-p0)/1000*speed;}
+  let p0=performance.now();
+  if(au)now=bk.kar?()=>karSongTime(bk.kar,au.currentTime*kf):()=>au.currentTime*kf-bk.off;
+  else now=()=>startT+(performance.now()-p0)/1000*speed;
   const anyOct=false;
   let r=-1,layer=null,head=null,label=null,prev=null,stat=null,all={on:0,v:0,f:0};
   let done=0,live=null,hl=[],smp=[],rowRes=[],dg=null,trG=null,trQ=[],trLast=null,bx=[],tx=null,tip=null,tipL=null;S.log=[];S.late=[];
   // A delay that is the same on every line comes from the setup (mic, speakers), not from the singer: it is learned and taken out, and remembered for this mic.
   const autoKey="pitchmap.auto."+(typeof micLabel!=="undefined"?micLabel:"");let latAdj=0;try{const v=parseFloat(localStorage.getItem(autoKey));if(0&&isFinite(v))latAdj=Math.max(-0.2,Math.min(0.6,v));}catch(e){}
   S.autoLag=latAdj;const lateAll=[];
-  let rec=null;const recCh=[];S.recT0=null; // keep the sound of this attempt (on this computer only) so a wrong judgement can be checked afterwards
+  let rec=null;const recCh=[];S.recT0=null;S.recP0=null;S.take=null; // keep the sound of this attempt (on this computer only) so a wrong judgement can be checked afterwards
   try{if(typeof micStream!=="undefined"&&micStream&&micStream.active&&window.MediaRecorder){rec=new MediaRecorder(micStream,{audioBitsPerSecond:64000});rec.ondataavailable=e=>{if(e.data&&e.data.size)recCh.push(e.data);};}}catch(e){rec=null;}
   const LAT=typeof scoreLag==="function"?scoreLag():0.09,HL=typeof headLag==="function"?headLag():0;
   const tol=+(document.getElementById("sbTol")||{value:1}).value;
@@ -355,14 +360,20 @@ async function singSong(startRow){
         else if(S.late.length>6)S.late.shift();}
       rowRes.forEach((e,k)=>{stat.f++;all.f++;if(e){all.h=(all.h||0)+1;if(!e.unsure){stat.v++;all.v++;if(Math.abs(e.d)<=tol){stat.on++;all.on++;}}}S.log.push([r,k,e?+e.d.toFixed(2):null,e?e.n:0,e&&e.unsure?1:0,e?+e.dev.toFixed(2):null]);});
       if(stat.v>=Math.max(2,stat.f*0.3))S.rowScores[r]=Math.round(100*stat.on/stat.v);}
+    if(S.take&&S.take.a!=null&&S.take.b==null&&S.recP0){S.take.b=(performance.now()-S.recP0)/1000;S.lastTake={...S.take,id:sg.id,ks};}
     if(head){head.remove();head=null;}if(tip){tip.remove();tipL.remove();tip=null;tipL=null;}if(label){label.remove();label=null;}};
   while(!S.stop){
     const t=now();
+    if(loopLine&&r===startRow&&t>T[startRow].end+0.6){ // the line is over: show the take, go back and sing it again, until Stop
+      finishRow();const sc=S.rowScores[startRow];S.takes.push(sc==null?null:sc);r=-1;smp.length=0;
+      startT=Math.max(bk?-bk.off:0,T[startRow].t0-2.2);
+      if(au){try{au.currentTime=Math.max(0,startT+(bk.kar?karLagAt(bk.kar,startT):bk.off))/kf;}catch(e){}}else p0=performance.now();
+      await new Promise(q=>setTimeout(q,60));continue;}
     if(t>T[T.length-1].end+0.6||(au&&au.ended))break;
     if(S.nudged){S.nudged=false;if(au&&sg.kar){bk.off=sg.kar.offset;}}
-    let nr=r<0?startRow:r;while(nr+1<T.length&&t>=T[nr+1].t0-Math.min(1.2,Math.max(0.3,(T[nr+1].t0-T[nr].end)/2)))nr++;
+    let nr=r<0?startRow:r;while(!loopLine&&nr+1<T.length&&t>=T[nr+1].t0-Math.min(1.2,Math.max(0.3,(T[nr+1].t0-T[nr].end)/2)))nr++;
     if(nr!==r){finishRow();r=nr;const g=geo[r];stat={on:0,v:0,f:0};prev=null;rowRes=[];done=0;dg=null;trG=null;trQ=[];trLast=null;bx=[];tx=null;
-      if(g){layer=el("g",{class:"singlayer"},g.svg);
+      if(g){g.svg.querySelectorAll(".singlayer").forEach(e=>e.remove());layer=el("g",{class:"singlayer"},g.svg);
         // The singing view. Time runs left to right: every note is a block as long as the note lasts, with its word above it.
         // It covers the sheet for this line, so only the notes, the words, the moving line and the voice are on screen.
         const R0=T[r],lnr=sg.lines[r],ta=R0.st[0]-0.35,tb=R0.end+0.35;tx=q=>LEFT+(q-ta)/(tb-ta)*(W-RIGHT-LEFT);
@@ -392,7 +403,8 @@ async function singSong(startRow){
         head=el("line",{y1:LYR-32,y2:g.H-8,stroke:"var(--ink)","stroke-width":1.5,opacity:.75},layer);
         label=el("text",{x:LEFT,y:16,"font-size":13,"font-weight":700,fill:"var(--dot)"},layer);
         g.svg.parentElement.scrollIntoView({behavior:"smooth",block:"center"});}
-      S.msg="Line "+(r+1)+" of "+T.length;renderSingBar();}
+      S.msg=loopLine?("Looping line "+(r+1)+" · take "+(S.takes.length+1)+(S.takes.length?" · so far: "+S.takes.map(v=>v==null?"–":v+"%").join(", "):"")):"Line "+(r+1)+" of "+T.length;renderSingBar();
+      S.take={row:r,a:null,b:null};}
     const g=geo[r],ln=sg.lines[r],R=T[r];
     if(g&&head){
       const x=Math.max(LEFT-8,Math.min(W-RIGHT,tx?tx(t-HL):LEFT));
@@ -403,9 +415,10 @@ async function singSong(startRow){
       // the moving line marks the newest sound from the mic (not where the song is): the voice line always runs right up to it
       const hx=Math.max(LEFT-8,Math.min(W-RIGHT,tx?tx(tt):LEFT));head.setAttribute("x1",hx);head.setAttribute("x2",hx);let tipOn=false;
       // each word starts where its note starts, and lights up exactly as far as the moving line has reached: the edge of the colour is the line itself
-      for(const h of hl){if(!h)continue;const pr=Math.max(0,Math.min(h.w,hx-h.x0));if(pr!==h.p){h.p=pr;h.rc.setAttribute("width",pr.toFixed(1));}}if(rec&&rec.state==="inactive"&&S.recT0==null){try{rec.start(1000);S.recT0=t;}catch(e){rec=null;}}
+      for(const h of hl){if(!h)continue;const pr=Math.max(0,Math.min(h.w,hx-h.x0));if(pr!==h.p){h.p=pr;h.rc.setAttribute("width",pr.toFixed(1));}}if(rec&&rec.state==="inactive"&&S.recT0==null){try{rec.start(1000);S.recT0=t;S.recP0=performance.now();}catch(e){rec=null;}}
+      if(S.take&&S.take.a==null&&S.recP0&&tt>=R.st[0]-0.3)S.take.a=(performance.now()-S.recP0)/1000;
       const resting=tt<R.st[0]-0.5||tt>R.end+0.7;
-      if(typeof leakTick==="function")leakTick(au?au.currentTime:null,au?au.volume:0,resting);
+      if(typeof leakTick==="function")leakTick(au?au.currentTime*kf:null,au?au.volume:0,resting);
       if(tt>=R.st[0]-0.45&&tt<=R.end+0.75){ // listen a little before and after the line too, for words sung early or late
         const m=livePitch();
         if(m!=null){smp.push([tt,m]);if(smp.length>3000)smp.splice(0,1000);
@@ -518,7 +531,7 @@ function nudgeKar(d){if(!song.kar)return;song.kar.offset=+(song.kar.offset+d).to
     <button class="bx" id="sbClose" title="Close">✕</button>`;
   document.body.appendChild(bar);
   document.getElementById("sbTol").onchange=()=>{if(!S.running)render();}; // the bands around the notes follow Strictness
-  document.getElementById("sbGo").onclick=()=>{if(S.running)S.stop=true;else singSong(S.lastRow||0);};
+  document.getElementById("sbGo").onclick=()=>{if(S.running)S.stop=true;else singSong(S.lastRow||0,S.lastLoop?{loop:true}:null);};
   document.getElementById("sbClose").onclick=()=>{S.stop=true;bar.style.display="none";setTimeout(()=>document.querySelectorAll(".singlayer").forEach(e=>e.remove()),300);};
   document.getElementById("sbVol").oninput=e=>{if(S.au)S.au.volume=+e.target.value;};
 })();
@@ -549,7 +562,8 @@ function renderActions(){
   if(song.kar)m.textContent="Karaoke: "+song.kar.name+(song.kar.auto?" · lined up automatically"+(song.kar.map?" (follows its slightly different speed)":""):" · not lined up yet: use the timing buttons while singing");
   act.appendChild(m);
   document.querySelectorAll("#lines .lplay").forEach((pb,li)=>{const b=[...pb.querySelectorAll("button")].find(x=>x.textContent.includes("Sing"));
-    if(b){b.textContent="🎤 Sing from here";b.title="Sing from this line to the end of the song";b.onclick=()=>{S.lastRow=li;singSong(li);};}});
+    if(b){b.textContent="🎤 Sing from here";b.title="Sing from this line to the end of the song";b.onclick=()=>{S.lastRow=li;singSong(li);};
+      if(!pb.querySelector(".loopb")){const lb=document.createElement("button");lb.className="loopb";lb.textContent="🔁 Loop this line";lb.title="Sing just this line again and again until you press Stop";lb.onclick=()=>{S.lastRow=li;singSong(li,{loop:true});};pb.appendChild(lb);}}});
   const sb=document.getElementById("sbBack");
   if(sb){[...sb.options].forEach(o=>{if(o.value==="kar")o.disabled=!song.kar;});
     // a song with a karaoke track plays it by default; a choice you make yourself is kept for that song
